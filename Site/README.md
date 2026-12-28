@@ -17,3 +17,17 @@ docker compose up -d --wait
 MySQL: база `lapa`, пользователь `lapa`, пароль `lapa` (см. `.env`).
 
 Требования к сайту — в [ТЗ.md](ТЗ.md).
+
+## Деплой на Beget
+
+- Сайт: <https://lapa-home.ru> (Beget Blog, PHP 8.5.14, MySQL 8.0).
+- SSH: `l580al9x@l580al9x.beget.tech`, порт 22.
+- Раскладка: корень Laravel — `~/lapa-home.ru/`, публичные файлы (`Site/public/`) — `~/lapa-home.ru/public_html/`. Бэкапы — `~/backups/`.
+- PHP CLI на сервере: `/usr/local/bin/php8.5`. Штатный `composer` на сервере старый (1.10), поэтому `vendor` собирается локально под Composer 2 в Docker (`--no-dev --no-scripts`) и загружается архивом.
+- Обновление: загрузить изменённые файлы и `vendor` (при смене зависимостей), затем на сервере:
+  ```sh
+  cd ~/lapa-home.ru
+  /usr/local/bin/php8.5 artisan migrate --force
+  /usr/local/bin/php8.5 artisan optimize
+  ```
+- `.env` на сервере лежит в `~/lapa-home.ru/.env` (права 600) и в git не хранится.
