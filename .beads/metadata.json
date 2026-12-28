@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "Lapa",
+  "project_id": "50c7090e-8675-40e0-818e-57672d782a81"
+}
