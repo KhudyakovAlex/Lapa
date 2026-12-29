@@ -54,6 +54,12 @@ Route::prefix('pro')->name('pro.')->group(function () {
                 ->middleware('pro.permission:catalog.read')->name('catalog.models.index');
 
             Route::middleware('pro.permission:catalog.update')->group(function () {
+                if (app()->environment('local', 'testing')) {
+                    Route::middleware('pro.permission:catalog.read')->group(function () {
+                        Route::get('catalog/dev/ozon', [DeviceOfferController::class, 'ozonModels']);
+                        Route::post('catalog/dev/ozon/{model}', [DeviceOfferController::class, 'storeOzon']);
+                    });
+                }
                 Route::get('catalog/categories/create', [CatalogCategoryController::class, 'create'])->name('catalog.categories.create');
                 Route::post('catalog/categories', [CatalogCategoryController::class, 'store'])->name('catalog.categories.store');
                 Route::get('catalog/categories/{category}/edit', [CatalogCategoryController::class, 'edit'])->name('catalog.categories.edit');
@@ -72,6 +78,10 @@ Route::prefix('pro')->name('pro.')->group(function () {
                 Route::post('catalog/photos/{photo}/move', [DeviceModelController::class, 'movePhoto'])->name('catalog.photos.move');
                 Route::post('catalog/photos/{photo}/main', [DeviceModelController::class, 'mainPhoto'])->name('catalog.photos.main');
 
+                Route::post('catalog/offers/preview', [DeviceOfferController::class, 'preview'])
+                    ->middleware('throttle:30,1')->name('catalog.offers.preview');
+                Route::get('catalog/models/{model}/offers', [DeviceOfferController::class, 'rows'])
+                    ->middleware('pro.permission:catalog.read')->name('catalog.offers.rows');
                 Route::post('catalog/models/{model}/offers', [DeviceOfferController::class, 'store'])->name('catalog.offers.store');
                 Route::put('catalog/offers/{offer}', [DeviceOfferController::class, 'update'])->name('catalog.offers.update');
                 Route::post('catalog/offers/{offer}/move', [DeviceOfferController::class, 'move'])->name('catalog.offers.move');

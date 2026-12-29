@@ -136,11 +136,13 @@ details[open] > .offer-summary::before { transform:rotate(90deg); }
     margin:10px 0 4px;
 }
 .offer-fields input,.offer-fields select { display:block; width:100%; max-width:none; }
-.offer-fields .offer-url { grid-column:1/-1; }
+.offer-fields .offer-url,.offer-preview { grid-column:1/-1; }
+.offer-preview { margin-bottom:6px; }
+.offer-preview button[hidden] { display:none; }
+.offer-preview summary { cursor:pointer; color:#a3caff; font-size:12px; }
+.offer-preview textarea { margin-top:5px; }
 .offer-actions { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:5px; }
 .offer-create { margin-top:10px; }
-.offer-create summary { list-style:none; }
-.offer-create summary::-webkit-details-marker { display:none; }
 .pane .two-col > .field { flex:1 1 130px; }
 .pane .two-col { gap:0 10px; }
 @container (max-width:680px) {

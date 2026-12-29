@@ -5,24 +5,87 @@ namespace App\Http\Controllers\Pro;
 use App\Http\Controllers\Controller;
 use App\Models\DeviceModel;
 use App\Models\DeviceOffer;
+use App\Services\OfferParser;
+use App\Services\OfferWriter;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 
 class DeviceOfferController extends Controller
 {
+    public function ozonModels(): JsonResponse
+    {
+        $models = DeviceModel::with('category')->orderBy('title')->get();
+
+        return response()->json(['models' => $models->map(fn (DeviceModel $model) => $this->ozonModel($model))]);
+    }
+
+    private function ozonModel(DeviceModel $model): array
+    {
+        return [
+            'id' => $model->id,
+            'title' => $model->title,
+            'category' => $model->category?->title,
+            'protocol' => $model->protocolLabel(),
+        ];
+    }
+
+    public function storeOzon(Request $request, DeviceModel $model): JsonResponse
+    {
+        if ($request->input('model') !== $this->ozonModel($model)) {
+            return response()->json(['message' => 'Модель изменилась. Откройте окно добавления заново.'], 409);
+        }
+
+        $data = $request->validate([
+            'url' => ['required', 'string', 'max:2048', 'regex:~^https://(?:www\.)?ozon\.ru/product/(?:[a-zA-Z0-9_-]+-)?[0-9]+/?$~D'],
+            'price' => ['required', 'numeric', 'min:0.01', 'decimal:0,2'],
+            'delivery_from' => ['nullable', 'integer'],
+            'delivery_to' => ['nullable', 'integer'],
+        ]);
+        $offer = OfferWriter::append($model, ['shop' => 'ozon'] + $data, skipDuplicate: true);
+
+        return response()->json([
+            'id' => $offer->id,
+            'created' => $offer->wasRecentlyCreated,
+            'panel' => view('pro.catalog._offers', ['model' => $model->load('offers'), 'canUpdate' => true])->render(),
+        ]);
+    }
+
+    public function preview(Request $request, OfferParser $parser): JsonResponse
+    {
+        $data = $request->validate([
+            'url' => ['required', 'string', 'max:2048', 'url:http,https'],
+            'text' => ['nullable', 'string', 'max:12000'],
+        ]);
+
+        return response()->json($parser->preview($data['url'], $data['text'] ?? null));
+    }
+
+    public function rows(Request $request, DeviceModel $model)
+    {
+        if ($request->filled('check') && app()->environment('local', 'testing')) {
+            $rejection = OfferWriter::rejection($request->user()->id, $model->id);
+            if ($rejection && $rejection['check'] === $request->query('check')) {
+                return response()->json(['reason' => $rejection['reason']]);
+            }
+        }
+
+        if (! $model->offers()->where('id', '>', $request->integer('after'))->exists()) {
+            return response()->noContent();
+        }
+
+        return view('pro.catalog._offers', ['model' => $model->load('offers'), 'canUpdate' => true]);
+    }
+
     public function store(Request $request, DeviceModel $model)
     {
-        $data = $this->validateOffer($request);
-        $data['sort_order'] = (int) DeviceOffer::where('device_model_id', $model->id)->max('sort_order') + 1;
-        $model->offers()->create($data);
+        OfferWriter::append($model, $request->all());
 
         return back()->with('status', 'Предложение добавлено.');
     }
 
     public function update(Request $request, DeviceOffer $offer)
     {
-        $data = $this->validateOffer($request);
+        $data = OfferWriter::validate($request->all());
         $offer->update($data);
 
         return back()->with('status', 'Предложение сохранено.');
@@ -61,37 +124,5 @@ class DeviceOfferController extends Controller
         $offer->delete();
 
         return back()->with('status', 'Предложение удалено.');
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function validateOffer(Request $request): array
-    {
-        // Цену вводят по-русски: «1 990,50»; numeric принимает только точку.
-        if (is_string($request->input('price'))) {
-            $price = preg_replace('/\s+/u', '', $request->input('price'));
-            $price = str_replace(',', '.', $price);
-            $request->merge(['price' => $price === '' ? null : $price]);
-        }
-
-        $data = $request->validate([
-            'shop' => ['nullable', Rule::in(array_keys(DeviceOffer::SHOPS))],
-            'url' => ['required', 'string', 'max:2048', 'url:http,https'],
-            'price' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
-            'delivery_from' => ['nullable', 'integer', 'min:0', 'max:3650'],
-            'delivery_to' => ['nullable', 'integer', 'min:0', 'max:3650'],
-        ]);
-
-        $data += ['shop' => null, 'price' => null, 'delivery_from' => null, 'delivery_to' => null];
-
-        if ($data['delivery_from'] !== null && $data['delivery_to'] !== null
-            && (int) $data['delivery_to'] < (int) $data['delivery_from']) {
-            throw ValidationException::withMessages([
-                'delivery_to' => 'Верхняя граница срока меньше нижней.',
-            ]);
-        }
-
-        return $data;
     }
 }

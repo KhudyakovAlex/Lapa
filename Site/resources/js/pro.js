@@ -4,6 +4,8 @@ import '../css/pro.css';
 import { createIcons, createElement as createIcon, PawPrint, PanelLeft, CircleUser, LogOut, FolderTree, Boxes, Users,
     ShieldCheck, Columns3, PanelsTopLeft, Plus, Maximize, Minimize, X } from 'lucide';
 import { bindModel } from './model';
+import { bindOfferPreview } from './offer-preview';
+import { bindOzonDev } from './ozon-dev';
 import { restoredPanelLayout } from './panel-space';
 
 const shell = document.querySelector('#workspace');
@@ -15,6 +17,7 @@ const titles = { tree: 'Категории', models: 'Модели устрой�
 const parents = { models: 'tree', model: 'models', offers: 'model', category: 'tree',
     user: 'users', role: 'roles', roles: 'users' };
 const panels = new Map();
+bindOzonDev(shell, panels);
 const key = 'lapa.pro.v1.' + shell.dataset.user;
 let expandedSpace = null;
 const dock = createDockview(document.querySelector('#dock'), {
@@ -163,6 +166,7 @@ function render(id, content, url, activate = true) {
     }
     pane.replaceChildren(content);
     if (id === 'model') bindModel(pane.firstElementChild);
+    if (id === 'offers') bindOfferPreview(pane);
     if (pane.querySelector('.errors')) pane.dataset.dirty = '1';
 }
 

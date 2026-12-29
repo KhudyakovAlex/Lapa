@@ -1,4 +1,4 @@
-<section id="offers" data-offers>
+<section id="offers" data-offers data-model-id="{{ $model->id }}">
     <h2 class="model-card-title">Предложения для «{{ $model->title }}»</h2>
 
     @forelse ($model->offers as $offer)
@@ -6,7 +6,7 @@
             $form = 'offer-'.$offer->id;
         @endphp
         @if ($canUpdate)
-            <details class="offer-row" @if (old('_form') === $form) open @endif>
+            <details class="offer-row" data-offer-id="{{ $offer->id }}" @if (old('_form') === $form) open @endif>
                 <summary class="offer-summary">
         @else
             <div class="offer-row">
@@ -46,18 +46,21 @@
             </div>
         @endif
     @empty
-        <p class="hint">Предложений пока нет.</p>
+        <p class="hint" data-empty-offers>Предложений пока нет.</p>
     @endforelse
 
     @if ($canUpdate)
-        <details class="offer-create" @if (old('_form') === 'offer-create') open @endif>
-            <summary class="btn btn-primary">+ Предложение</summary>
-            <form id="offer-create" method="post" action="{{ route('pro.catalog.offers.store', $model) }}">
+        <div class="offer-create">
+            <div class="offer-actions">
+                <button type="button" class="btn btn-primary" aria-controls="offer-create"
+                    aria-expanded="{{ old('_form') === 'offer-create' ? 'true' : 'false' }}">+ Предложение</button>
+            </div>
+            <form id="offer-create" method="post" action="{{ route('pro.catalog.offers.store', $model) }}" @if (old('_form') !== 'offer-create') hidden @endif>
                 @csrf
                 <input type="hidden" name="_form" value="offer-create">
                 @include('pro.catalog._offer_fields', ['form' => 'offer-create', 'offer' => null])
                 <button class="btn btn-primary" type="submit">Добавить</button>
             </form>
-        </details>
+        </div>
     @endif
 </section>

@@ -12,6 +12,7 @@ use App\Models\User;
 use Database\Seeders\AccessSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class CatalogTest extends TestCase
@@ -27,6 +28,94 @@ class CatalogTest extends TestCase
     public function test_guest_cannot_open_catalog(): void
     {
         $this->get('/pro/catalog')->assertRedirect('/pro/login');
+    }
+
+    public function test_offer_preview_uses_product_data_and_does_not_save(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['www.ozon.ru/*' => Http::response(<<<'HTML'
+            <script type="application/ld+json">
+            {"@type":"Product","offers":{"priceCurrency":"RUB","price":"1458.50"}}
+            </script>
+            <div data-widget="webDelivery">Доставка через 2–3 дня</div>
+            HTML)]);
+        $this->actingAs(User::where('login', 'admin')->firstOrFail())
+            ->postJson('/pro/catalog/offers/preview', ['url' => 'https://www.ozon.ru/product/switch-123/'])
+            ->assertOk()->assertJson([
+                'shop' => 'ozon', 'price' => '1458.50', 'delivery_from' => 2, 'delivery_to' => 3,
+            ]);
+        $this->assertDatabaseCount('device_offers', 0);
+    }
+
+    public function test_offer_preview_limits_redirects_and_accepts_pasted_text(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['www.wildberries.ru/*' => Http::response('', 302, ['Location' => 'https://example.com/'])]);
+        $this->actingAs(User::where('login', 'admin')->firstOrFail());
+        $url = 'https://www.wildberries.ru/catalog/123/detail.aspx';
+        $this->postJson('/pro/catalog/offers/preview', compact('url'))->assertOk()
+            ->assertJson(['shop' => 'wb'])->assertJsonMissingPath('price');
+        $this->postJson('/pro/catalog/offers/preview', ['url' => $url, 'text' => '1 458,90 ₽ Доставка завтра'])
+            ->assertOk()->assertJson(['price' => '1458.90', 'delivery_from' => 1, 'delivery_to' => 1]);
+        $this->postJson('/pro/catalog/offers/preview', ['url' => $url, 'text' => '1 458 ₽ или 1 800 ₽'])
+            ->assertOk()->assertJsonMissingPath('price');
+        Http::assertSentCount(1);
+    }
+
+    public function test_dev_ozon_import_validates_input_and_deduplicates_by_article_per_model(): void
+    {
+        $admin = User::where('login', 'admin')->firstOrFail();
+        $category = CatalogCategory::create(['title' => 'Без нуля']);
+        $model = DeviceModel::create(['title' => 'двухклавишный', 'category_id' => $category->id, 'protocol' => 'zigbee']);
+        $catalog = $this->actingAs($admin)->getJson('/pro/catalog/dev/ozon')->assertOk()
+            ->assertJsonPath('models.0.id', $model->id)->assertJsonPath('models.0.protocol', 'Zigbee');
+        $path = '/pro/catalog/dev/ozon/'.$model->id;
+        $offer = ['model' => $catalog->json('models.0'), 'url' => 'https://www.ozon.ru/product/switch-6741692370/', 'price' => '778',
+            'delivery_from' => 0, 'delivery_to' => 2];
+        $this->postJson($path, ['model' => ['id' => 999]] + $offer)->assertConflict();
+        $this->postJson($path, ['url' => 'https://example.com/product/1'] + $offer)->assertUnprocessable();
+        $this->postJson($path, ['delivery_from' => 5] + $offer)->assertUnprocessable();
+        $this->postJson($path, $offer)->assertOk()->assertJsonPath('created', true)
+            ->assertJsonStructure(['panel', 'id']);
+        $this->postJson($path, ['url' => 'https://ozon.ru/product/6741692370/', 'price' => '819'] + $offer)
+            ->assertOk()->assertJsonPath('created', false);
+        $this->assertDatabaseCount('device_offers', 1);
+        $this->assertDatabaseHas('device_offers', ['shop' => 'ozon', 'price' => 778, 'delivery_from' => 0]);
+        $other = $model->replicate();
+        $other->title = 'Другая модель';
+        $other->save();
+        $offer['model']['id'] = $other->id;
+        $offer['model']['title'] = $other->title;
+        $this->postJson('/pro/catalog/dev/ozon/'.$other->id, $offer)->assertJsonPath('created', true);
+    }
+
+    public function test_agent_appends_once_and_panel_receives_collapsed_row(): void
+    {
+        $admin = User::where('login', 'admin')->firstOrFail();
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        $model = DeviceModel::create(['title' => 'Лампа', 'category_id' => $category->id, 'protocol' => 'zigbee']);
+        $first = $model->offers()->create(['url' => 'https://example.org/1', 'sort_order' => 3]);
+        $panel = "/pro/catalog/models/{$model->id}/offers?after={$first->id}";
+        $this->actingAs($admin)->get($panel)->assertNoContent();
+        $this->artisan('offer:reject', ['user' => $admin->id, 'model' => $model->id,
+            'check' => 'current', 'reason' => 'Wi-Fi вместо Zigbee'])->assertSuccessful();
+        $this->get($panel.'&check=previous')->assertNoContent();
+        $this->get($panel.'&check=current')->assertExactJson(['reason' => 'Wi-Fi вместо Zigbee']);
+        $this->assertDatabaseCount('device_offers', 1);
+        $args = ['user' => $admin->id, 'model' => $model->id, 'url' => 'https://ozon.ru/product/2/',
+            '--shop' => 'ozon', '--price' => '1458.50', '--from' => '0', '--to' => '1'];
+        $this->artisan('offer:add', ['--to' => '-1'] + $args)->assertFailed();
+        $this->artisan('offer:add', $args)->assertSuccessful();
+        $this->artisan('offer:add', $args)->assertSuccessful();
+        $this->assertCount(2, $model->offers);
+        $last = $model->offers->last();
+        $this->assertSame(4, $last->sort_order);
+        $this->assertSame('1458.50', $last->price);
+        $this->get($panel)->assertOk()->assertSeeInOrder(['example.org', '1 458,50 ₽'])
+            ->assertDontSee('Wi-Fi вместо Zigbee')
+            ->assertDontSee('title="Скопируйте ссылку на товар, чтобы создать промпт для агента."', false)
+            ->assertDontSee('Разрешить доступ к буферу')
+            ->assertDontSee('data-offer-id="'.$last->id.'" open', false);
     }
 
     public function test_admin_manages_tree_models_and_offers(): void
@@ -90,6 +179,10 @@ class CatalogTest extends TestCase
 
         $this->actingAs($admin)->get('/pro/catalog/models?category='.$child->id.'&model='.$model->id)
             ->assertOk()
+            ->assertSee('+ Предложение')
+            ->assertDontSee('Через агента')
+            ->assertSee('data-offers data-model-id="'.$model->id.'"', false)
+            ->assertSee('model='.$model->id.'#offers', false)
             ->assertSeeInOrder(['Лампы', 'Aqara T1', 'Zigbee', 'Озон', '1 990,50 ₽', 'с 2 по 5 дн.', 'wildberries.ru']);
 
         $offer = DeviceOffer::where('shop', 'ozon')->firstOrFail();
@@ -315,6 +408,8 @@ class CatalogTest extends TestCase
         $this->actingAs($user)->get('/pro/catalog')->assertOk();
         $this->actingAs($user)->get('/pro/catalog/models')->assertOk();
         $this->actingAs($user)->post('/pro/catalog/categories', ['title' => 'Нельзя'])->assertForbidden();
+        $this->actingAs($user)->postJson('/pro/catalog/offers/preview', ['url' => 'https://ozon.ru/'])->assertForbidden();
+        $this->actingAs($user)->getJson('/pro/catalog/dev/ozon')->assertForbidden();
         $this->assertDatabaseCount('catalog_categories', 0);
     }
 }
