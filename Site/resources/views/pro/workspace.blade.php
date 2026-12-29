@@ -10,6 +10,7 @@
         <button id="toggle" title="Боковое меню"><i data-lucide="panel-left"></i></button>
         <span id="notice" role="status"></span>
         <span class="account"><i data-lucide="circle-user"></i>{{ $actor->login }}</span>
+        <a class="client-link" href="{{ url('/') }}" target="_self">На сайт</a>
         <form method="post" action="{{ route('pro.logout') }}">
             @csrf
             <button type="submit" title="Выйти"><i data-lucide="log-out"></i>Выйти</button>

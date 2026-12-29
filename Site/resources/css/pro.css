@@ -5,7 +5,7 @@ body { --canvas:#111419; --surface:#1c2028; --line:#313743; --muted:#9aa6b8; --t
 #workspace.collapsed nav { display:none; }
 header,nav { background:#181c23; }
 header { grid-column:1/-1; display:flex; align-items:center; gap:12px; padding:0 12px; border-bottom:1px solid var(--line); }
-header .brand,.account,nav a,nav button,header button { display:flex; align-items:center; gap:9px; color:inherit; text-decoration:none; }
+header .brand,.account,nav a,nav button,header button,header .client-link { display:flex; align-items:center; gap:9px; color:inherit; text-decoration:none; }
 .brand { font-size:17px; font-weight:650; letter-spacing:-.4px; }
 .brand b { font-size:10px; letter-spacing:1px; border:1px solid #884836; border-radius:4px; padding:1px 5px; }
 .brand b,.brand svg,#notice.warning { color:var(--accent); }
@@ -16,10 +16,11 @@ svg.lucide { width:17px; height:17px; flex:none; stroke-width:1.75; }
 nav { overflow:auto; padding:0 8px; border-right:1px solid var(--line); }
 nav h2 { font-size:10px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:1.3px; margin:21px 10px 7px; }
 header button,nav button { background:none; border:none; font:inherit; cursor:pointer; color:inherit; }
-nav a,nav button,header button { padding:7px 9px; border-radius:5px; color:#c6cedb; }
+nav a,nav button,header button,header .client-link { padding:7px 9px; border-radius:5px; color:#c6cedb; }
+header .client-link { white-space:nowrap; }
 nav button { width:100%; text-align:left; overflow-wrap:anywhere; }
 nav a.opened::after { content:''; margin-left:auto; width:5px; height:5px; border-radius:50%; background:var(--accent); }
-nav a.active,nav a:hover,nav button:hover,header button:hover { background:#2b313c; color:white; }
+nav a.active,nav a:hover,nav button:hover,header button:hover,header .client-link:hover { background:#2b313c; color:white; }
 #presets div { display:flex; }
 #presets button+button { width:auto; color:var(--muted); }
 #dock { grid-column:2; padding:8px; min-height:0; min-width:0; }

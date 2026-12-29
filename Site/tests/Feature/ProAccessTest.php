@@ -33,6 +33,7 @@ class ProAccessTest extends TestCase
 
         $this->get('/pro')->assertOk()
             ->assertSee('id="workspace"', false)
+            ->assertSee('href="'.url('/').'" target="_self">На сайт</a>', false)
             ->assertSee('data-key="users"', false)
             ->assertSee('data-key="roles"', false)
             ->assertSee('data-key="models"', false);
