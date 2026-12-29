@@ -15,5 +15,9 @@
     },
     "optionalDependencies": {
         "@laravel/multiplex": "^0.4.1"
+    },
+    "dependencies": {
+        "dockview": "^8.11.1",
+        "lucide": "^1.96.0"
     }
 }
