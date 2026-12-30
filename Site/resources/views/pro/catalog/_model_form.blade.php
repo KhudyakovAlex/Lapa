@@ -1,4 +1,4 @@
-@php $canUpdate = auth()->user()->hasPermission('catalog', 'update'); @endphp
+@php $canUpdate ??= auth()->user()->hasPermission('catalog', 'update'); @endphp
 <fieldset @disabled(! $canUpdate)>
 <form id="model-save" method="post" enctype="multipart/form-data" data-model-id="{{ $model->id }}"
     action="{{ $model->exists ? route('pro.catalog.models.update', $model) : route('pro.catalog.models.store') }}">

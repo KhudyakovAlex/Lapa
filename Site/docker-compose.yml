@@ -1,5 +1,6 @@
 services:
   app:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: docker/php/Dockerfile
@@ -12,6 +13,7 @@ services:
         condition: service_healthy
 
   nginx:
+    restart: unless-stopped
     image: nginx:1.27-alpine
     ports:
       - "8080:80"
@@ -22,6 +24,7 @@ services:
       - app
 
   mysql:
+    restart: unless-stopped
     image: mysql:8.4
     environment:
       MYSQL_DATABASE: lapa

@@ -35,7 +35,7 @@ class CatalogCategoryController extends Controller
     public function edit(CatalogCategory $category)
     {
         $all = CatalogCategory::orderBy('sort_order')->orderBy('id')->get();
-        $excluded = $this->descendantIds($category, $all);
+        $excluded = $category->descendantIds($all);
         $options = $this->options($all->reject(fn ($item) => in_array($item->id, $excluded, true))->values());
 
         return view('pro.catalog.category_form', [
@@ -137,18 +137,5 @@ class CatalogCategoryController extends Controller
         }
 
         return $options;
-    }
-
-    /**
-     * @return array<int, int>
-     */
-    private function descendantIds(CatalogCategory $category, $all): array
-    {
-        $ids = [$category->id];
-        foreach ($all->where('parent_id', $category->id) as $child) {
-            $ids = array_merge($ids, $this->descendantIds($child, $all));
-        }
-
-        return $ids;
     }
 }

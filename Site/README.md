@@ -32,7 +32,9 @@ docker compose up -d --wait
 - Сайт: <http://localhost:8080>
 - Миграции: `docker compose exec app php artisan migrate`
 - Тесты: `docker compose exec app php artisan test`
-- Остановка: `docker compose down`
+- После первого запуска контейнеры стартуют вместе с Docker Desktop, если их не остановили вручную.
+- Остановка без автозапуска: `docker compose stop`. Для возобновления выполните `docker compose up -d --wait`.
+- Остановка с удалением контейнеров: `docker compose down`. Данные MySQL остаются в томе.
 - Первый запуск на чистой машине: `docker compose run --rm app composer install`, затем `cp .env.example .env` и `docker compose exec app php artisan key:generate`.
 
 MySQL: база `lapa`, пользователь `lapa`, пароль `lapa` (см. `.env`).
@@ -40,6 +42,8 @@ MySQL: база `lapa`, пользователь `lapa`, пароль `lapa` (с
 Требования к сайту — в [ТЗ.md](ТЗ.md).
 
 ## Деплой на Beget
+
+Временную главную веб-сервер отдаёт напрямую из `public/index.html`. На Beget вместе с ней нужны `public/.htaccess` и логотип `public/images/lapa_logo_s.png` в соответствующих путях под `public_html/`. При переходе на клиентский квиз удалите статический `index.html` локально и на хостинге, уберите правило главной в `.htaccess` и замените обработчик `/` в `routes/web.php`.
 
 - Сайт: <https://lapa-home.ru> (Beget Blog, PHP 8.5.14, MySQL 8.0).
 - SSH: `l580al9x@l580al9x.beget.tech`, порт 22.

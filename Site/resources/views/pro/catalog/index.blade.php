@@ -7,11 +7,11 @@
     @php $canUpdate = auth()->user()->hasPermission('catalog', 'update'); @endphp
     @if ($canUpdate)
         <p>
-            <a class="btn btn-primary" href="{{ route('pro.catalog.categories.create') }}">Добавить категорию</a>
+            <a data-open-panel="category" class="btn btn-primary" href="{{ route('pro.catalog.categories.create') }}">Добавить категорию</a>
         </p>
     @endif
 
-    <a class="cat-title all-models" href="{{ route('pro.catalog.models.index') }}">Все модели</a>
+    <a data-open-panel="models" class="cat-title all-models" href="{{ route('pro.catalog.models.index') }}">Все модели</a>
     @forelse ($roots as $category)
         @include('pro.catalog._category', ['category' => $category])
     @empty

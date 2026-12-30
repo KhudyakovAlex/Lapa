@@ -10,7 +10,7 @@
                 <div class="models-head">
                     <strong>Модели</strong>
                     @if ($canUpdate)
-                        <a class="btn btn-primary" href="{{ route('pro.catalog.models.create', ['category_id' => $selectedCategory]) }}">+ модель</a>
+                        <a data-open-panel="model" class="btn btn-primary" href="{{ route('pro.catalog.models.create', ['category_id' => $selectedCategory]) }}">+ модель</a>
                     @endif
                 </div>
                 <div class="category-path" aria-label="Путь к категории">
@@ -48,9 +48,9 @@
                                     @endif
                                 </td>
                                 <td>
-                                    <a href="{{ route('pro.catalog.models.index', ['category' => $selectedCategory, 'model' => $model->id]) }}">{{ $model->title }}</a>
+                                    <a data-open-panel="model" href="{{ route('pro.catalog.models.index', ['category' => $selectedCategory, 'model' => $model->id]) }}">{{ $model->title }}</a>
                                 </td>
-                                <td>{{ $model->category?->title }}</td>
+                                <td>{{ $categories->get($model->category_id)?->title }}</td>
                                 <td>
                                     @if ($model->protocol !== 'none')
                                         <span class="badge">{{ $model->protocolLabel() }}</span>
@@ -81,7 +81,7 @@
                                             <input type="hidden" name="direction" value="down">
                                             <button class="btn" type="submit" title="Ниже" @disabled(! $model->canMoveDown)>↓</button>
                                         </form>
-                                        <a class="btn" href="{{ route('pro.catalog.models.index', ['category' => $selectedCategory, 'model' => $model->id]) }}" title="Изменить">✎</a>
+                                        <a data-open-panel="model" class="btn" href="{{ route('pro.catalog.models.index', ['category' => $selectedCategory, 'model' => $model->id]) }}" title="Изменить">✎</a>
                                         <form class="inline-form" method="post" action="{{ route('pro.catalog.models.destroy', $model) }}"
                                             onsubmit="return confirm('Удалить модель и её предложения?')">
                                             @csrf
@@ -99,14 +99,16 @@
             </div>
 
             @if ($selectedModel)
-                <div class="card" data-model>
-                    <h2 class="model-card-title">Модель «{{ $selectedModel->title }}»</h2>
-                    @include('pro.catalog._model_form', [
-                        'model' => $selectedModel,
-                        'categories' => $categories,
-                        'selectedCategory' => $selectedModel->category_id,
-                    ])
-                </div>
+                @include('pro.catalog._model_card')
+            @endif
+            {{-- Содержимое template не активирует формы и не загружает фотографии. --}}
+            @if (! $errors->any() && ! session()->hasOldInput())
+                @foreach ($models->take(8) as $preview)
+                    @continue($preview->id === $selectedModel?->id)
+                    <template data-card="{{ $preview->id }}">
+                        @include('pro.catalog._model_card', ['selectedModel' => $preview])
+                    </template>
+                @endforeach
             @endif
         </div>
     </div>

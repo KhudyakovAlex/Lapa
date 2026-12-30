@@ -5,7 +5,7 @@
 @section('content')
     <h1>Роли</h1>
     @if (auth()->user()->hasPermission('roles', 'update'))
-        <p><a class="btn btn-primary" href="{{ route('pro.roles.create') }}">Добавить</a></p>
+        <p><a data-open-panel="role" class="btn btn-primary" href="{{ route('pro.roles.create') }}">Добавить</a></p>
     @endif
     <table>
         <tr><th>Название</th><th>Пользователей</th><th>Прав</th><th></th></tr>
@@ -15,7 +15,7 @@
                 <td>{{ $role->users_count }}</td>
                 <td>{{ $role->permissions_count }}</td>
                 <td>
-                    <a href="{{ route('pro.roles.edit', $role) }}">{{ $role->is_system ? 'Просмотр' : 'Редактировать' }}</a>
+                    <a data-open-panel="role" href="{{ route('pro.roles.edit', $role) }}">{{ $role->is_system ? 'Просмотр' : 'Редактировать' }}</a>
                 </td>
             </tr>
         @endforeach

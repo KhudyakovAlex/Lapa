@@ -19,31 +19,34 @@ class CatalogCategory extends Model
         $all = static::query()
             ->when($withModelsExists, fn ($query) => $query->withExists('models'))
             ->orderBy('sort_order')->orderBy('id')->get();
-        $roots = $all->whereNull('parent_id')->values();
+        $groups = $all->groupBy('parent_id');
+        foreach ($all as $node) {
+            $node->setRelation('children', $groups->get($node->id) ?? new Collection);
+        }
 
-        $attach = function (Collection $nodes) use ($all, &$attach): void {
-            foreach ($nodes as $node) {
-                $children = $all->where('parent_id', $node->id)->values();
-                $node->setRelation('children', $children);
-                $attach($children);
-            }
-        };
-        $attach($roots);
-
-        return $roots;
+        return $all->whereNull('parent_id')->values();
     }
 
     /**
      * @return array<int, int>
      */
-    public function descendantIds(): array
+    public function descendantIds(Collection $categories): array
     {
-        $ids = [$this->id];
-        foreach ($this->children()->get() as $child) {
-            $ids = array_merge($ids, $child->descendantIds());
+        $groups = $categories->groupBy('parent_id');
+        $ids = [];
+        $pending = [$this->id];
+        while ($pending) {
+            $id = array_pop($pending);
+            if (isset($ids[$id])) {
+                continue;
+            }
+            $ids[$id] = $id;
+            foreach ($groups->get($id, []) as $child) {
+                $pending[] = $child->id;
+            }
         }
 
-        return $ids;
+        return array_values($ids);
     }
 
     public function parent(): BelongsTo

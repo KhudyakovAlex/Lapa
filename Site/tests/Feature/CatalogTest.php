@@ -12,6 +12,7 @@ use App\Models\User;
 use Database\Seeders\AccessSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -23,6 +24,54 @@ class CatalogTest extends TestCase
     {
         parent::setUp();
         $this->seed(AccessSeeder::class);
+    }
+
+    public function test_filter_reads_categories_once_regardless_of_depth(): void
+    {
+        $root = $node = CatalogCategory::create(['title' => 'Корень']);
+        foreach (range(1, 10) as $level) {
+            $node = $node->children()->create(['title' => "Уровень $level"]);
+        }
+
+        $node->models()->create(['title' => 'Датчик', 'protocol' => 'zigbee']);
+        $this->actingAs(User::where('login', 'admin')->firstOrFail());
+        DB::enableQueryLog();
+        $this->get("/pro/catalog/models?category={$root->id}", ['X-Pro-Panel' => '1'])->assertOk()->assertSee('Датчик');
+        $queries = collect(DB::getQueryLog())->filter(fn ($query) => str_contains($query['query'], 'catalog_categories'));
+        DB::disableQueryLog();
+        $this->assertCount(1, $queries);
+    }
+
+    public function test_model_panel_returns_card_and_offers_without_list(): void
+    {
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        $lamp = $category->models()->create(['title' => 'Лампа', 'protocol' => 'zigbee']);
+        $lamp->offers()->create(['url' => 'https://example.org/lamp']);
+        $category->models()->create(['title' => 'Бра', 'protocol' => 'zigbee']);
+        $url = "/pro/catalog/models?category={$category->id}&model={$lamp->id}";
+        $headers = ['X-Pro-Panel' => 'model'];
+
+        $this->get($url, $headers)->assertRedirect('/pro/login');
+        $this->actingAs(User::where('login', 'admin')->firstOrFail());
+        $this->get($url, $headers)->assertOk()
+            ->assertSee('id="model-save"', false)->assertSee('data-open-offers')
+            ->assertSee('https://example.org/lamp')->assertDontSee('models-layout')->assertDontSee('Бра');
+        $this->get('/pro/catalog/models?model=99999', $headers)->assertNotFound();
+        $this->get($url, ['X-Pro-Panel' => '1'])->assertOk()->assertSee('models-layout')->assertSee('Бра');
+    }
+
+    public function test_model_list_preloads_only_first_eight_cards_with_their_own_offers(): void
+    {
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        foreach (range(1, 9) as $number) {
+            $model = $category->models()->create(['title' => "Лампа $number", 'protocol' => 'zigbee']);
+            $model->offers()->create(['url' => "https://example.org/$number"]);
+        }
+        $this->actingAs(User::where('login', 'admin')->firstOrFail());
+        $response = $this->get('/pro/catalog/models', ['X-Pro-Panel' => '1'])->assertOk();
+        $this->assertSame(8, substr_count($response->getContent(), '<template data-card='));
+        $response->assertSeeInOrder(['Модель «Лампа 1»', 'https://example.org/1', 'Модель «Лампа 2»', 'https://example.org/2'])
+            ->assertDontSee('Модель «Лампа 9»')->assertSee('Лампа 9');
     }
 
     public function test_guest_cannot_open_catalog(): void

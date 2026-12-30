@@ -17,7 +17,9 @@ const titles = { tree: 'Категории', models: 'Модели устрой�
 const parents = { models: 'tree', model: 'models', offers: 'model', category: 'tree',
     user: 'users', role: 'roles', roles: 'users' };
 const panels = new Map();
-bindOzonDev(shell, panels);
+const pendingOffers = new WeakMap();
+const modelCards = new Map();
+bindOzonDev(shell, panels, pendingOffers, modelCards);
 const key = 'lapa.pro.v1.' + shell.dataset.user;
 let expandedSpace = null;
 const dock = createDockview(document.querySelector('#dock'), {
@@ -191,8 +193,8 @@ function highlight() {
     }
 }
 
-async function request(url, options = {}) {
-    const res = await fetch(url, { ...options, headers: { 'X-Pro-Panel': '1' } });
+async function request(url, { panel = '1', ...options } = {}) {
+    const res = await fetch(url, { ...options, headers: { 'X-Pro-Panel': panel } });
     if (res.status === 419 || new URL(res.url).pathname === '/pro/login') {
         location.assign('/pro/login');
         throw Error('Войдите заново');
@@ -203,9 +205,38 @@ async function request(url, options = {}) {
     return [main, res.url];
 }
 
+function rememberCard(card) {
+    const id = card.querySelector('#model-save')?.dataset.modelId;
+    if (!id || card.querySelector('.errors')) return;
+    if (modelCards.size >= 12) modelCards.delete(modelCards.keys().next().value);
+    modelCards.set(id, { card: card.cloneNode(true), expires: Date.now() + 120000 });
+}
+
+async function loadModel(link, list) {
+    const id = new URL(link.href).searchParams.get('model');
+    const saved = modelCards.get(id);
+    if (!saved || saved.expires <= Date.now()) {
+        const result = await request(link.href, { panel: 'model' });
+        const card = result[0].querySelector('[data-model]');
+        if (card) rememberCard(card);
+        return result;
+    }
+    const main = list.querySelector('main[data-route]').cloneNode(false);
+    main.append(saved.card.cloneNode(true));
+    return [main, link.href];
+}
+
 function display(main, url, only = null, activate = true) {
     const id = route(main);
     const card = main.querySelector('[data-model]');
+    if (id === 'models' && (!only || only === 'models')) {
+        modelCards.clear();
+        for (const template of main.querySelectorAll('template[data-card]')) {
+            rememberCard(template.content.querySelector('[data-model]'));
+            template.remove();
+        }
+        if (card && !main.querySelector('.errors')) rememberCard(card);
+    }
     const offers = card?.querySelector('[data-offers]');
     offers?.remove();
     card?.remove();
@@ -214,11 +245,16 @@ function display(main, url, only = null, activate = true) {
     const error = main.querySelector('.errors') || card?.querySelector('.errors') || offers?.querySelector('.errors');
     if (error) notify(error.textContent, true);
     if (!only || only === id) render(id, main, url, activate);
+    if (offers && !panels.has('offers') && (!only || only === 'model')) {
+        const link = card.querySelector('[data-open-offers]');
+        if (link) pendingOffers.set(link, offers);
+    }
     if (card && (!only || only === 'model')) render('model', card, url, activate);
     else if (!card && id === 'models' && (!only || only === 'model') && panels.has('model')) {
         emptyPanel('model', url, 'Выберите модель в списке.');
     }
-    if (only === 'offers' || (!only && panels.has('offers'))) {
+    const selectingModel = only === 'model' && activate;
+    if (only === 'offers' || ((!only || selectingModel) && panels.has('offers'))) {
         if (offers) render('offers', offers, url, only === 'offers' && activate);
         else if (['models', 'model'].includes(id)) {
             emptyPanel('offers', url, id === 'model' ? 'Сначала сохраните модель.' : 'Выберите модель в списке.');
@@ -226,7 +262,7 @@ function display(main, url, only = null, activate = true) {
     }
     if (only && !panels.get(only)?.dataset.url) dock.getPanel(only)?.api.close();
     if (activate && card && !only) dock.getPanel('model')?.api.setActive();
-    highlight();
+    if (!selectingModel) highlight();
 }
 
 function emptyPanel(id, url, text) {
@@ -264,7 +300,7 @@ async function navigate(main, url, source, submitted = false) {
     }
 }
 
-// Последовательные запросы сохраняют порядок переходов и Laravel flash-сообщений.
+// Не смешиваем переходы и отправку форм. Внутри раскладки независимые GET идут параллельно.
 let busy = false;
 async function run(action) {
     if (busy) return;
@@ -287,12 +323,46 @@ shell.addEventListener('click', event => {
     }
     if (a.classList.contains('brand')) return run(() => layout(links.tree ? 'catalog' : 'access'));
     if (a.closest('.category-actions')) a.closest('.category-actions').hidePopover();
-    if (a.hasAttribute('data-open-offers')) {
-        if (panels.has('offers')) dock.getPanel('offers').api.setActive();
-        else run(async () => display(...await request(a.href), 'offers'));
+    const offers = a.hasAttribute('data-open-offers');
+    if (offers && panels.has('offers')) {
+        dock.getPanel('offers').api.setActive();
         return;
     }
-    run(async () => navigate(...await request(a.href), source));
+    run(async () => {
+        const id = offers ? 'offers' : a.dataset.key || a.dataset.openPanel;
+        if (offers && pendingOffers.has(a)) {
+            render('offers', pendingOffers.get(a), panels.get('model').dataset.url);
+            pendingOffers.delete(a);
+            return;
+        }
+        if (id === 'model' && source === 'models' && new URL(a.href).searchParams.has('model')) {
+            if (!discard(['model', 'offers'])) return;
+            const pane = open('model');
+            try {
+                if (!pane.dataset.url) pane.textContent = 'Загрузка…';
+                const list = panels.get('models');
+                const [main, url] = await loadModel(a, list);
+                list.querySelector('tr.selected')?.classList.remove('selected');
+                a.closest('tr').classList.add('selected');
+                list.dataset.url = url;
+                display(main, url, 'model');
+            } finally { if (!pane.dataset.url) closeCards('model'); }
+            return;
+        }
+        if (!id || panels.has(id)) return navigate(...await request(a.href), source);
+        if (a.dataset.key === 'models' && !panels.has('tree') && links.tree) {
+            if (!discard(['model', 'offers'])) return;
+            return loadPanels(['tree', 'models'], id);
+        }
+        const pane = open(id);
+        pane.textContent = 'Загрузка…';
+        try {
+            const result = await request(a.href, { panel: offers ? 'model' : '1' });
+            if (offers) display(...result, 'offers');
+            else await navigate(...result, source);
+        }
+        finally { if (!pane.dataset.url) closeCards(id); }
+    });
 });
 
 shell.addEventListener('submit', event => {
@@ -308,6 +378,7 @@ shell.addEventListener('submit', event => {
     const otherChanges = [...pane.querySelectorAll('form[data-changed]')].some(item => item !== form);
     if (!discard(affected.filter(other => other !== id || !editing || otherChanges))) return;
     run(async () => {
+        modelCards.clear();
         const result = await request(form.action, { method: 'POST', body, referrer: pane.dataset.url });
         await navigate(...result, id, true);
     });
@@ -350,8 +421,20 @@ async function layout(name) {
     if (innerWidth <= 760) shell.classList.remove('collapsed');
     dock.clear();
     const ids = name === 'catalog' ? ['tree', 'models'] : ['users', 'roles'];
-    for (const id of ids) if (links[id]) await refresh(id);
+    await loadPanels(ids.filter(id => links[id]));
     if (!panels.size) await refresh('dashboard', location.origin + '/pro');
+}
+
+async function loadPanels(ids, active = null) {
+    // Создаём группы в порядке раскладки независимо от скорости ответов.
+    for (const id of ids) open(id, id === active).textContent = 'Загрузка…';
+    await Promise.all(ids.map(async id => {
+        try {
+            const result = await request(links[id]);
+            if (id === active) display(...result);
+            else display(...result, id, false);
+        } catch (err) { closeCards(id); notify(err.message, true); }
+    }));
 }
 
 async function restore(state) {
@@ -360,21 +443,22 @@ async function restore(state) {
     if (innerWidth <= 760) shell.classList.remove('collapsed');
     const cache = new Map();
     dock.fromJSON(state.layout);
-    for (const id of [...panels.keys()]) {
+    await Promise.all([...panels.keys()].map(async id => {
         const url = state.urls[id];
         const root = ['category', 'tree'].includes(id) ? 'tree' :
             ['model', 'offers'].includes(id) ? 'models' : links[id] ? id : parents[id];
         if (!links[root] || typeof url !== 'string' || !(url === links[root] || url.startsWith(links[root] + '/') ||
             url.startsWith(links[root] + '?'))) {
             closeCards(id);
-            continue;
+            return;
         }
         try {
-            if (!cache.has(url)) cache.set(url, await request(url));
-            const [main, href] = cache.get(url);
+            panels.get(id).textContent = 'Загрузка…';
+            if (!cache.has(url)) cache.set(url, request(url));
+            const [main, href] = await cache.get(url);
             display(main.cloneNode(true), href, id, false);
         } catch (err) { closeCards(id); notify(err.message, true); }
-    }
+    }));
     if (!panels.size) await layout(links.tree ? 'catalog' : 'access');
 }
 

@@ -11,7 +11,7 @@ use App\Http\Controllers\Pro\UserController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    return view('welcome');
+    return response()->file(public_path('index.html'));
 });
 
 Route::prefix('pro')->name('pro.')->group(function () {

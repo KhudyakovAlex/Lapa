@@ -15,14 +15,25 @@ class DeviceModelController extends Controller
 {
     public function index(Request $request)
     {
-        $selectedModel = $request->integer('model')
-            ? DeviceModel::with(['offers', 'photos'])->find($request->integer('model'))
-            : null;
-        $selectedCategory = $request->integer('category') ?: $selectedModel?->category_id;
+        if ($request->header('X-Pro-Panel') === 'model') {
+            $selectedModel = DeviceModel::with(['offers', 'photos'])->findOrFail($request->integer('model'));
+            $categories = CatalogCategory::orderBy('sort_order')->orderBy('id')->get();
 
-        $allModels = DeviceModel::with(['offers', 'photos', 'category'])
+            return view('pro.catalog.model_panel', compact('selectedModel', 'categories'));
+        }
+
+        $categories = CatalogCategory::orderBy('sort_order')->orderBy('id')->get()->keyBy('id');
+        $selectedModel = $request->integer('model') ? DeviceModel::find($request->integer('model')) : null;
+        $category = $categories->get($request->integer('category') ?: $selectedModel?->category_id);
+        $selectedCategory = $category?->id;
+
+        $allModels = DeviceModel::with(['offers', 'photos'])
+            ->when($category, fn ($query) => $query->whereIn('category_id', $category->descendantIds($categories)))
             ->orderBy('category_id')->orderBy('sort_order')->orderBy('id')
             ->get();
+        if ($selectedModel) {
+            $selectedModel = $allModels->find($selectedModel->id) ?? $selectedModel->load(['offers', 'photos']);
+        }
         foreach ($allModels->groupBy('category_id') as $siblings) {
             $siblings = $siblings->values();
             $count = $siblings->count();
@@ -32,14 +43,6 @@ class DeviceModelController extends Controller
             }
         }
 
-        $category = $selectedCategory ? CatalogCategory::find($selectedCategory) : null;
-        if ($category) {
-            $allModels = $allModels->whereIn('category_id', $category->descendantIds())->values();
-        } else {
-            $selectedCategory = null;
-        }
-
-        $categories = CatalogCategory::orderBy('sort_order')->orderBy('id')->get()->keyBy('id');
         $categoryPath = [];
         for ($node = $category; $node && ! isset($categoryPath[$node->id]); $node = $categories->get($node->parent_id)) {
             $categoryPath[$node->id] = $node;

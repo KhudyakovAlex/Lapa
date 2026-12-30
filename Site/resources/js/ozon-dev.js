@@ -15,7 +15,7 @@ function mergeOfferRows(section, doc) {
 }
 
 // Запросы в Laravel выполняются внутри Pro. В расширение уходят только модели и результат.
-export function bindOzonDev(shell, panels) {
+export function bindOzonDev(shell, panels, pendingOffers, modelCards) {
     if (!['http://localhost:8080', 'http://127.0.0.1:8080'].includes(location.origin)) return;
 
     const selected = () => Number(panels.get('offers')?.querySelector('[data-offers]')?.dataset.modelId
@@ -38,6 +38,7 @@ export function bindOzonDev(shell, panels) {
         }
         const data = await response.json();
         if (!save) return { models: data.models, selected: selected() };
+        modelCards.delete(String(model.id));
 
         const section = panels.get('offers')?.querySelector('[data-offers]');
         const modelLink = panels.get('model')?.querySelector('[data-open-offers]');
@@ -46,6 +47,7 @@ export function bindOzonDev(shell, panels) {
             mergeOfferRows(section, doc);
         }
         if (modelLink && new URL(modelLink.href).searchParams.get('model') === String(model.id)) {
+            pendingOffers.delete(modelLink);
             modelLink.textContent = 'Предложения (' + doc.querySelectorAll('[data-offer-id]').length + ')';
         }
         return { id: data.id, created: data.created };

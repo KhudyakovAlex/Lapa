@@ -1,12 +1,10 @@
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+<html lang="ru">
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>{{ config('app.name', 'Lapa') }}</title>
-        @if (is_file(public_path('favicon.ico')) && filesize(public_path('favicon.ico')) > 0)
-            <link rel="icon" href="{{ asset('favicon.ico') }}">
-        @endif
+        <title>Лапа</title>
+        <link rel="icon" href="/favicon.ico">
         <style>
             * { box-sizing: border-box; margin: 0; padding: 0; }
             html, body { cursor: default; user-select: none; }
@@ -23,10 +21,8 @@
         </style>
     </head>
     <body>
-        @if (is_file(public_path('images/lapa_logo_s.png')))
-            <img src="{{ asset('images/lapa_logo_s.png') }}" alt="Lapa">
-        @else
-            <h1>Лапа</h1>
-        @endif
+        <h1 hidden>Лапа</h1>
+        <img src="/images/lapa_logo_s.png" alt="Лапа" fetchpriority="high"
+             onerror="this.hidden = true; this.previousElementSibling.hidden = false">
     </body>
 </html>
