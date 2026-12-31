@@ -32,7 +32,9 @@
                         <td>{{ \App\Models\Order::STATUSES[$order->status] }}</td>
                         <td>{{ \App\Models\Order::KINDS[$order->kind] }}<br><span class="hint">{{ \App\Models\Order::PATHS[$order->customer_path] }}</span></td>
                         <td><a class="nowrap" href="{{ $order->phoneLink() }}">{{ $order->phone }}</a></td>
-                        <td>{{ $order->address }} @if ($order->latitude === null)<br><span class="hint">Уточнить точку</span>@endif</td>
+                        <td>{{ $order->address }}
+                            @if ($order->visit_from)<br>{{ $order->visit_from->format('d.m.Y H:i') }} – {{ $order->visit_to->format('d.m.Y H:i') }} МСК @endif
+                            @if ($order->latitude === null)<br><span class="hint">Уточнить точку</span>@endif</td>
                         <td>{{ \App\Models\Employee::TYPES[$order->required_type] }}</td>
                         <td>{{ $order->employee?->title ?? 'Не назначен' }}</td>
                     </tr>

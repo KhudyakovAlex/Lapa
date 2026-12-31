@@ -50,15 +50,26 @@ class Search
             ->joinSub($branches->select('id', 'region'), 'branch_filter', 'addresses.branch', '=', 'branch_filter.id');
         if ($number !== '') {
             $results->where('addresses.number', 'like', $number.'%')
-                ->orderByRaw('CASE WHEN addresses.number = ? THEN 0 ELSE 1 END', [$number]);
+                ->orderByRaw('CASE WHEN number = ? THEN 0 ELSE 1 END', [$number]);
         }
         if ($region) {
-            $results->orderByRaw('CASE WHEN branch_filter.region = ? THEN 0 ELSE 1 END', [$region]);
+            $results->orderByRaw('CASE WHEN region = ? THEN 0 ELSE 1 END', [$region]);
         }
-        $rows = $results->orderBy('source')->orderBy('number')->orderBy('addresses.id')->limit(12)
-            ->get(['addresses.key', 'addresses.label', 'addresses.source']);
+        // На коротком префиксе совпадают сотни тысяч домов. Сортируем только данные из индекса.
+        $ids = $results->orderBy('source')->orderBy('number')->orderBy('addresses.id')->limit(12)
+            ->pluck('addresses.id');
+        if ($ids->isEmpty()) {
+            return [];
+        }
+        $rows = $this->db->table('addresses')->whereIntegerInRaw('id', $ids->all())
+            ->get(['id', 'key', 'label', 'source'])->keyBy('id');
 
-        return $rows->all();
+        return $ids->filter(fn ($id) => $rows->has($id))->map(function ($id) use ($rows) {
+            $row = $rows->get($id);
+            unset($row->id);
+
+            return $row;
+        })->values()->all();
     }
 
     public function address(string $version, string $key): ?array

@@ -94,6 +94,18 @@ class DeviceModel extends Model
     private function hasExternalReferences(): bool
     {
         // Защищаем в том числе связи с каскадным удалением в будущих заказах и комплектах.
+        if (DB::connection()->getDriverName() === 'mysql') {
+            $keys = DB::table('information_schema.KEY_COLUMN_USAGE')
+                ->where('TABLE_SCHEMA', DB::getDatabaseName())
+                ->where('REFERENCED_TABLE_SCHEMA', DB::getDatabaseName())
+                ->where('REFERENCED_TABLE_NAME', $this->getTable())
+                ->where('REFERENCED_COLUMN_NAME', $this->getKeyName())
+                ->whereNotIn('TABLE_NAME', ['device_offers', 'device_photos'])
+                ->get(['TABLE_NAME', 'COLUMN_NAME']);
+
+            return $keys->contains(fn ($key) => DB::table($key->TABLE_NAME)->where($key->COLUMN_NAME, $this->id)->exists());
+        }
+
         foreach (Schema::getTableListing(schemaQualified: false) as $table) {
             if (in_array($table, ['device_offers', 'device_photos'], true)) {
                 continue;

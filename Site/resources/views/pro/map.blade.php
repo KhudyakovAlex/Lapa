@@ -22,6 +22,10 @@
                     <input type="checkbox" data-order-layer checked value="order">
                     Заказы
                 </label>
+                <label data-pin-type="order-history">
+                    <input type="checkbox" data-order-layer value="order-history">
+                    История заказов
+                </label>
             @endif
             @if ($warehouses)
                 <label data-pin-type="warehouse">
@@ -52,7 +56,7 @@
     @if ($orders)
         <template data-order-pins>
             @foreach ($orders as $order)
-                <a class="object-pin" data-pin-type="order" data-open-panel="order" href="{{ route('pro.orders.show', $order) }}"
+                <a class="object-pin" data-pin-type="{{ in_array($order->status,['completed','cancelled'],true) ? 'order-history' : 'order' }}" data-open-panel="order" href="{{ route('pro.orders.show', $order) }}"
                     data-order-id="{{ $order->id }}" data-lat="{{ $order->latitude }}" data-lon="{{ $order->longitude }}"
                     aria-label="Заказ №{{ $order->id }}"
                     title="Заказ №{{ $order->id }} · {{ \App\Models\Order::KINDS[$order->kind] }} · {{ \App\Models\Order::STATUSES[$order->status] }}">{{ $order->id }}</a>

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ProAccess;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -51,28 +52,19 @@ class User extends Authenticatable
             return true;
         }
 
-        return RolePermission::query()
-            ->whereHas('role.users', fn ($q) => $q->whereKey($this->id))
-            ->whereHas('resourceType', fn ($q) => $q->where('name', $resourceType))
-            ->whereHas('action', fn ($q) => $q->where('name', $action))
-            ->where(function ($q) use ($resource) {
-                $q->whereNull('resource_id');
-                if ($resource) {
-                    $q->orWhere('resource_id', $resource->id);
-                }
-            })
-            ->exists();
+        return $this->exists && $this->access()->allows($this->id, $resourceType, $action, $resource?->id);
     }
 
     public function hasPanel(string $key, string $module = 'pro', string $action = 'open'): bool
     {
-        $resource = Resource::query()
-            ->whereHas('type', fn ($q) => $q->where('name', 'ui_panels'))
-            ->where('origin_module', $module)
-            ->where('object_type', 'panel')
-            ->where('object_key', $key)
-            ->first();
+        $access = $this->access();
+        $id = $access->panelId($module, $key);
 
-        return $resource !== null && $this->hasPermission('ui_panels', $action, $resource);
+        return $id !== null && ($this->isAdmin() || ($this->exists && $access->allows($this->id, 'ui_panels', $action, $id)));
+    }
+
+    private function access(): ProAccess
+    {
+        return request()->attributes->get(ProAccess::class) ?? new ProAccess;
     }
 }

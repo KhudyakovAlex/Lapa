@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CatalogCategory;
 use App\Models\DeviceModel;
 use App\Models\DevicePhoto;
+use App\Models\DeviceProtocol;
 use App\Models\HubModelSlot;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -17,11 +18,12 @@ class DeviceModelController extends Controller
 {
     public function index(Request $request)
     {
+        $protocols = $this->protocols();
         if ($request->header('X-Pro-Panel') === 'model') {
             $selectedModel = DeviceModel::with(['offers', 'photos'])->findOrFail($request->integer('model'));
             $categories = CatalogCategory::orderBy('sort_order')->orderBy('id')->get();
 
-            return view('pro.catalog.model_panel', compact('selectedModel', 'categories'));
+            return view('pro.catalog.model_panel', compact('selectedModel', 'categories', 'protocols'));
         }
 
         $categories = CatalogCategory::orderBy('sort_order')->orderBy('id')->get()->keyBy('id');
@@ -29,16 +31,19 @@ class DeviceModelController extends Controller
         $category = $categories->get($request->integer('category') ?: $selectedModel?->category_id);
         $selectedCategory = $category?->id;
 
-        $allModels = DeviceModel::with(['offers', 'photos', 'protocolEntry'])
+        $allModels = DeviceModel::with(['offers', 'photos'])
             ->when($category?->hub_part_key && $request->user()->hasPanel('instances') && $request->user()->hasPermission('instances', 'read'),
                 fn ($query) => $query->withCount([
-                    'instances as available_count' => fn ($q) => $q->where('status', 'stored')->doesntHave('hubs'),
+                    'instances as available_count' => fn ($q) => $q->where('status', 'stored')->doesntHave('hubs')->doesntHave('blockingIssues'),
                     'instances as installed_count' => fn ($q) => $q->has('hubs'),
                     'instances as expected_count' => fn ($q) => $q->whereIn('status', ['ordered', 'incoming']),
                 ]))
             ->when($category, fn ($query) => $query->whereIn('category_id', $category->descendantIds($categories)))
             ->orderBy('category_id')->orderBy('sort_order')->orderBy('id')
             ->get();
+        foreach ($allModels as $model) {
+            $model->setRelation('protocolEntry', $protocols->get($model->protocol));
+        }
         if ($selectedModel) {
             $selectedModel = $allModels->find($selectedModel->id) ?? $selectedModel->load(['offers', 'photos']);
         }
@@ -58,11 +63,18 @@ class DeviceModelController extends Controller
 
         return view('pro.catalog.models_index', [
             'models' => $allModels,
+            'protocols' => $protocols,
             'selectedCategory' => $selectedCategory,
             'categoryPath' => array_reverse($categoryPath),
             'selectedModel' => $selectedModel,
             'categories' => $categories,
         ]);
+    }
+
+    private function protocols()
+    {
+        return DeviceProtocol::orderByRaw("case when code = 'none' then 0 else 1 end")
+            ->orderBy('title')->get()->keyBy('code');
     }
 
     public function create(Request $request)
@@ -71,6 +83,7 @@ class DeviceModelController extends Controller
 
         return view('pro.catalog.model_form', [
             'model' => new DeviceModel,
+            'protocols' => $this->protocols(),
             'categories' => $categories,
             'selectedCategory' => $request->integer('category_id') ?: null,
         ]);

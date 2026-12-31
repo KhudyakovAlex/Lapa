@@ -115,10 +115,12 @@ test('Количество по чеку участвует в сверке, н�
     const { rows } = await preview(delivery(rid));
     const index = catalogIndex('wb', [{ url: 'https://www.wildberries.ru/catalog/123/detail.aspx', device_model_id: 7 }]);
     const run = async (trusted, imported = {}, ignored = false) => {
-        const rule = { title, product_id: '123', eligible: true, trusted, device_model_id: 7, units_per_pack: 3 };
+        const rule = { title, seller: rows[0].seller, product_id: '123', eligible: true, trusted, device_model_id: 7, units_per_pack: 3 };
         const inspected = await reviewRows(['1', 'wb', 'active'], index, imported, rows, { getItem: () => ignored }, [rule]);
         return reconciliation(inspected, rows, imported);
     };
+    assert.equal((await run(true)).diagnostics[0].code, 'seller');
+    rows[0].seller = 'Поставщик';
     assert.equal((await run(true)).diagnostics[0].code, 'quantity');
     await applyWbReceipts(rows, [readWbReceipt()]);
     assert.equal((await run(false)).diagnostics[0].code, 'permission');

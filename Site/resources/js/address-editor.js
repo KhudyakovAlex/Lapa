@@ -1,3 +1,5 @@
+import { readCurrent, readJson } from './address-map/json.js';
+
 export function addressChoices(result) {
     const inside = result.inside.flatMap(hit => hit.addresses);
     const items = inside.length ? inside : result.nearby.flatMap(hit => hit.addresses.map(address =>
@@ -5,14 +7,31 @@ export function addressChoices(result) {
     return [...new Map(items.map(item => [item.key, item])).values()].slice(0, 5);
 }
 
-async function lookup(operation, data, signal) {
-    const { readCurrent, readJson } = await import('./address-map/tiles');
-    const { version } = await readCurrent(new URL('/address-map/', location.href));
-    signal.throwIfAborted();
-    return readJson('/dev/address-map/' + operation, {
-        method: 'POST', signal, headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...data, version }),
-    });
+// Версия фиксируется на время выбора дома. Введённые адреса не сохраняются в браузере.
+export function addressLookup(base, token) {
+    const suggestions = new Map();
+    let current = readCurrent(base);
+    current.catch(() => { current = null; });
+
+    return async (operation, data, signal) => {
+        const { version } = await (current ??= readCurrent(base).catch(error => {
+            current = null;
+            throw error;
+        }));
+        signal.throwIfAborted();
+        const body = JSON.stringify({ ...data, version });
+        if (operation === 'suggest' && suggestions.has(body)) return suggestions.get(body);
+        const result = await readJson('/pro/address-map/' + operation, {
+            method: 'POST', signal, headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token },
+            body,
+        });
+        signal.throwIfAborted();
+        if (operation === 'suggest') {
+            if (suggestions.size >= 24) suggestions.delete(suggestions.keys().next().value);
+            suggestions.set(body, result);
+        }
+        return result;
+    };
 }
 
 const extras = ['unit_type', 'unit_number', 'entrance', 'floor', 'intercom', 'address_note'];
@@ -40,10 +59,11 @@ export function bindAddressField(root, onApply) {
     const apply = dialog.querySelector('[data-apply]');
     const manual = dialog.querySelector('[data-manual]');
     const detail = name => dialog.querySelector('[name="' + name + '"]');
-    let selected, dropped, pending, timer;
+    let selected, dropped, pending, timer, lookup, suggest;
 
     function stop() {
         clearTimeout(timer);
+        suggest = null;
         pending?.abort();
     }
 
@@ -62,8 +82,10 @@ export function bindAddressField(root, onApply) {
         try {
             const response = await lookup(operation, data, controller.signal);
             if (!controller.signal.aborted) accept(response);
-        } catch {
-            if (!controller.signal.aborted) reset('Поиск сейчас недоступен. Повторите попытку.');
+        } catch (error) {
+            if (!controller.signal.aborted) reset(error.status === 409
+                ? 'Карта обновилась. Закройте окно и откройте адрес заново.'
+                : 'Поиск сейчас недоступен. Повторите попытку.');
         }
     }
 
@@ -97,6 +119,7 @@ export function bindAddressField(root, onApply) {
 
     function open(point = null) {
         reset('Укажите город, улицу и номер дома.');
+        lookup = addressLookup(new URL('/address-map/', location.href), document.querySelector('#workspace input[name="_token"]').value);
         dropped = point;
         const key = field('address_key').value;
         const version = field('address_version').value;
@@ -121,22 +144,25 @@ export function bindAddressField(root, onApply) {
     }
 
     trigger.onclick = () => open();
-    dialog.onclose = stop;
+    dialog.onclose = () => { stop(); lookup = null; };
     for (const cancel of dialog.querySelectorAll('[data-cancel]')) cancel.onclick = () => dialog.close();
-    query.oninput = () => {
+    query.oninput = event => {
         if (!manual) dropped = null;
         const text = query.value.trim();
         if (manual) manual.disabled = !text;
         reset(text.length < 2 ? 'Укажите город, улицу и номер дома.' : 'Ищем здание…');
-        if (text.length >= 2) {
-            timer = setTimeout(() => search('suggest', { query: text },
-                response => choices(response.items, 'Выберите здание из списка.')), 250);
+        if (text.length >= 2 && !event.isComposing) {
+            suggest = () => search('suggest', { query: text },
+                response => choices(response.items, 'Выберите здание из списка.'));
+            if (event.inputType === 'insertFromPaste') suggest();
+            else timer = setTimeout(suggest, 140);
         }
     };
     dialog.onkeydown = event => {
         if (event.key === 'Enter' && event.target === query) {
             event.preventDefault();
             if (selected) apply.click();
+            else if (suggest) suggest();
             else results.firstElementChild?.focus();
         }
         if (event.key === 'ArrowDown' && (event.target === query || results.contains(event.target))) {

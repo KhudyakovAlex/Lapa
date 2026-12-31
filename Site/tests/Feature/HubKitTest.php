@@ -63,7 +63,7 @@ class HubKitTest extends TestCase
         $this->get(route('pro.kits.show', $kit), ['X-Pro-Panel' => '1'])->assertOk()
             ->assertSee(DeviceInstance::number($instance->id))->assertSee('Лампа');
 
-        $this->delete(route('pro.kits.instances.destroy', [$kit, $instance]))->assertRedirect(route('pro.kits.show', $kit));
+        $this->delete(route('pro.kits.instances.destroy', [$kit, $instance]), ['reason' => 'Замена'])->assertRedirect(route('pro.kits.show', $kit));
         $this->assertDatabaseCount('kit_device_instances', 0);
         $this->assertModelExists($instance);
         $this->post(route('pro.kits.instances.store', $other), $data)->assertSessionHasNoErrors();
@@ -105,7 +105,7 @@ class HubKitTest extends TestCase
         $this->post(route('pro.catalog.categories.store'), ['title' => 'Другие', 'parent_id' => $root->id])
             ->assertSessionHasErrors('parent_id');
         $this->post(route('pro.hubs.parts.store', $other), $data)->assertSessionHasErrors('device_instance_id');
-        $this->delete(route('pro.hubs.parts.destroy', [$hub, $part]))->assertRedirect();
+        $this->delete(route('pro.hubs.parts.destroy', [$hub, $part]), ['reason' => 'Замена'])->assertRedirect();
         $this->post(route('pro.hubs.parts.store', $other), $data)->assertSessionHasNoErrors();
         $this->assertDatabaseHas('hub_device_instances', $data + ['hub_id' => $other->id]);
     }
@@ -214,7 +214,7 @@ class HubKitTest extends TestCase
         $this->put($url.'/'.$model->id, ['parts' => [$boards->id => [$board->id]]] + $fields)->assertSessionHasNoErrors();
         $this->assertSame($slot->id, $model->slots()->sole()->id);
         $this->get($path)->assertOk()->assertSee('Установлено 1 из 1');
-        $this->delete($path.'/parts/'.$unit->id)->assertSessionHasNoErrors();
+        $this->delete($path.'/parts/'.$unit->id, ['reason' => 'Замена'])->assertSessionHasNoErrors();
         $this->put($path, ['title' => 'Первый', 'hub_model_id' => null])->assertSessionHasNoErrors();
         $this->assertDatabaseHas('device_instances', ['id' => $unit->id, 'status' => 'stored']);
     }
@@ -253,13 +253,13 @@ class HubKitTest extends TestCase
             'title' => 'LH', 'parts' => [$board->category_id => [$board->id, $board->id]],
         ])->assertSessionHasErrors('parts');
         $this->assertSame(1, $model->slots()->count());
-        $this->delete($path.'/parts/'.$part->id)->assertSessionHasNoErrors();
+        $this->delete($path.'/parts/'.$part->id, ['reason' => 'Замена'])->assertSessionHasNoErrors();
         $this->assertSame('assembly', $hub->refresh()->status);
         $this->post($path.'/parts', $input)->assertSessionHasNoErrors();
         $transition('ready')->assertSessionHasNoErrors();
         $transition('active')->assertSessionHasNoErrors();
         $this->get('/pro/hubs', ['X-Pro-Panel' => '1'])->assertOk()->assertSee('Состояние')->assertSee('В эксплуатации');
-        $this->delete($path.'/parts/'.$part->id)->assertSessionHasNoErrors();
+        $this->delete($path.'/parts/'.$part->id, ['reason' => 'Замена'])->assertSessionHasNoErrors();
         $this->assertSame('assembly', $hub->refresh()->status);
         $this->assertSame($hub->id, $kit->refresh()->hub_id);
         $this->assertSame($warehouse->id, $hub->warehouse_id);
@@ -278,7 +278,7 @@ class HubKitTest extends TestCase
         $input = ['hub_model_slot_id' => $slot->id, 'device_instance_id' => $part->id];
         $this->post($path.'/parts', $input)->assertSessionHasNoErrors();
         $this->put($path, ['title' => 'Хаб', 'status' => 'retired'])->assertSessionHasNoErrors();
-        $this->delete($path.'/parts/'.$part->id)->assertSessionHasNoErrors();
+        $this->delete($path.'/parts/'.$part->id, ['reason' => 'Замена'])->assertSessionHasNoErrors();
         $this->assertSame('retired', $hub->refresh()->status);
         $this->assertFalse($hub->parts()->exists());
         $this->get($path, ['X-Pro-Panel' => '1'])->assertOk()->assertSee('Списан')

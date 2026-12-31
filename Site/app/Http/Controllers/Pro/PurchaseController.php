@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Pro;
 
 use App\Http\Controllers\Controller;
+use App\Models\DeviceModel;
 use App\Models\MarketplacePurchase;
 use App\Models\Warehouse;
 use App\Services\PurchaseRules;
@@ -33,6 +34,7 @@ class PurchaseController extends Controller
             'purchase' => $item, 'instances' => $item->instances()->with('warehouse:id,title')->simplePaginate(100),
             'warehouses' => Warehouse::choices($user),
             'rule' => $rule,
+            'models' => DeviceModel::orderBy('title')->get(['id', 'title', 'archived_at']),
             'amountEvents' => DB::table('marketplace_amount_events')->where('marketplace_purchase_id', $item->id)
                 ->latest('id')->limit(20)->get(),
             'canEditPickup' => $user->hasPermission('marketplaces', 'update'),
@@ -65,6 +67,25 @@ class PurchaseController extends Controller
             ? to_route('pro.marketplaces.index')
             : to_route('pro.marketplaces.purchase', $purchase))
             ->with('status', $fields['enabled'] ? 'Автосоздание разрешено.' : 'Автосоздание отключено.');
+    }
+
+    public function correct(Request $request, int $purchase): RedirectResponse
+    {
+        $data = $request->validate([
+            'review_revision' => ['required', 'integer'], 'device_model_id' => ['required', 'integer', 'exists:device_models,id'],
+            'quantity' => ['required', 'integer', 'between:1,10000'], 'units_per_pack' => ['nullable', 'integer', 'between:1,10000'],
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
+        DB::transaction(function () use ($data, $request, $purchase) {
+            $query = MarketplacePurchase::where('user_id', $request->user()->id)->whereKey($purchase);
+            $account = $query->value('marketplace_account_id');
+            if ($account) {
+                DB::table('marketplace_accounts')->lockForUpdate()->find($account);
+            }
+            $query->lockForUpdate()->firstOrFail()->correct($data, $request->user()->login);
+        }, 3);
+
+        return to_route('pro.marketplaces.purchase', $purchase)->with('status', 'Закупка скорректирована. Проверьте разрешение на повторные закупки.');
     }
 
     public function amount(Request $request, int $purchase): RedirectResponse

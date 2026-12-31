@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\AddressMap\AddressSelection;
+use App\Services\ProHistory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -56,7 +57,17 @@ class EmployeeController extends Controller
                 ->whereIn('required_type', $higher)->exists()) {
                 throw ValidationException::withMessages(['type' => 'Сначала переназначьте активные заказы более высокого уровня.']);
             }
+            $changed = $current->user_id != $fields['user_id'];
             $current->update($fields);
+            if ($changed) {
+                foreach (Order::where('employee_id', $current->id)->whereIn('status', ['new', 'in_progress'])->lockForUpdate()->get() as $order) {
+                    $previous = $order->assigned_user_id;
+                    $order->checkWorker();
+                    $order->revision++;
+                    $order->save();
+                    ProHistory::record($order, 'Передача активного заказа', ['Прежний аккаунт' => $previous, 'Новый аккаунт' => $order->assigned_user_id]);
+                }
+            }
         });
 
         return to_route('pro.employees.show', $employee)->with('status', 'Сотрудник сохранён.');

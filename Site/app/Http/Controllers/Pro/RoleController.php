@@ -9,6 +9,7 @@ use App\Models\ResourceType;
 use App\Models\Role;
 use App\Models\RolePermission;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class RoleController extends Controller
 {
@@ -63,46 +64,56 @@ class RoleController extends Controller
 
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
-            'permissions' => ['nullable', 'array'],
-            'permissions.*' => ['integer', 'exists:actions,id'],
-            'panels' => ['nullable', 'array'],
-            'panels.*' => ['integer', 'exists:resources,id'],
+            'permissions' => ['bail', 'nullable', 'array', 'exists:actions,id'],
+            'permissions.*' => ['integer'],
+            'panels' => ['bail', 'nullable', 'array', 'exists:resources,id'],
+            'panels.*' => ['integer'],
         ]);
 
-        $role->update(['title' => $data['title']]);
+        DB::transaction(function () use ($role, $data) {
+            $role = Role::lockForUpdate()->findOrFail($role->id);
+            $role->update(['title' => $data['title']]);
 
-        $actionIds = $data['permissions'] ?? [];
-        $actions = Action::whereIn('id', $actionIds)
-            ->whereHas('type', fn ($q) => $q->where('resource_kind', '!=', 'ui_panel'))
-            ->get();
+            $actionIds = $data['permissions'] ?? [];
+            $actions = Action::whereIn('id', $actionIds)
+                ->whereHas('type', fn ($q) => $q->where('resource_kind', '!=', 'ui_panel'))
+                ->get();
 
-        $panelIds = $data['panels'] ?? [];
-        $panels = Resource::whereIn('id', $panelIds)
-            ->whereHas('type', fn ($q) => $q->where('name', 'ui_panels'))
-            ->get();
-        $panelOpen = Action::where('name', 'open')
-            ->whereHas('type', fn ($q) => $q->where('name', 'ui_panels'))
-            ->first();
+            $panelIds = $data['panels'] ?? [];
+            $panels = Resource::whereIn('id', $panelIds)
+                ->whereHas('type', fn ($q) => $q->where('name', 'ui_panels'))
+                ->get();
+            $panelOpen = Action::where('name', 'open')
+                ->whereHas('type', fn ($q) => $q->where('name', 'ui_panels'))
+                ->first();
 
-        $role->permissions()->delete();
-        foreach ($actions as $action) {
-            RolePermission::create([
-                'role_id' => $role->id,
-                'resource_type_id' => $action->resource_type_id,
-                'resource_id' => null,
-                'action_id' => $action->id,
-            ]);
-        }
-        if ($panelOpen) {
-            foreach ($panels as $panel) {
-                RolePermission::create([
+            $role->permissions()->delete();
+            $rows = [];
+            $now = now();
+            foreach ($actions as $action) {
+                $rows[] = [
                     'role_id' => $role->id,
-                    'resource_type_id' => $panelOpen->resource_type_id,
-                    'resource_id' => $panel->id,
-                    'action_id' => $panelOpen->id,
-                ]);
+                    'resource_type_id' => $action->resource_type_id,
+                    'resource_id' => null,
+                    'action_id' => $action->id,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
             }
-        }
+            if ($panelOpen) {
+                foreach ($panels as $panel) {
+                    $rows[] = [
+                        'role_id' => $role->id,
+                        'resource_type_id' => $panelOpen->resource_type_id,
+                        'resource_id' => $panel->id,
+                        'action_id' => $panelOpen->id,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+            }
+            RolePermission::insert($rows);
+        });
 
         return redirect()->route('pro.roles.edit', $role)->with('status', 'Роль сохранена.');
     }

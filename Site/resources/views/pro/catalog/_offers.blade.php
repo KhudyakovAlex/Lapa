@@ -1,13 +1,14 @@
 <section id="offers" data-offers data-model-id="{{ $model->id }}">
     <h2 class="model-card-title">Предложения для «{{ $model->title }}» @if ($model->archived_at)<span class="archive-label">В архиве</span>@endif</h2>
 
+    @if ($errors->any() && old('_form'))<p class="errors">{{ $errors->first() }}</p>@endif
     @forelse ($model->offers as $offer)
         @php
             $form = 'offer-'.$offer->id;
         @endphp
         @if ($canUpdate)
             <details class="offer-row" data-offer-id="{{ $offer->id }}" @if (old('_form') === $form) open @endif>
-                <summary class="offer-summary">
+                <summary class="offer-summary">№{{ $offer->id }}
         @else
             <div class="offer-row">
                 <div class="offer-summary">
@@ -38,6 +39,7 @@
                 <form id="{{ $form }}" method="post" action="{{ route('pro.catalog.offers.update', $offer) }}">
                     @csrf
                     @method('put')
+                    <input type="hidden" name="revision" value="{{ old('_form')===$form ? old('revision') : $offer->revision() }}">
                     <input type="hidden" name="_form" value="{{ $form }}">
                     @include('pro.catalog._offer_fields')
                 </form>

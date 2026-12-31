@@ -43,8 +43,11 @@ Route::prefix('pro')->name('pro.')->group(function () {
     Route::middleware('pro.auth')->group(function () {
         Route::post('logout', [AuthController::class, 'logout'])->name('logout');
         Route::get('/', DashboardController::class)->name('dashboard');
-        if (app()->environment('local', 'testing')) {
+        if (app()->environment('local', 'testing') || config('address-map.enabled')) {
             Route::view('map', 'pro.map')->name('map');
+            Route::post('address-map/{operation}', AddressMapController::class)
+                ->whereIn('operation', ['suggest', 'address', 'building', 'point'])
+                ->middleware(ThrottleAddressMap::class)->name('address-map.search');
         }
 
         Route::prefix('layouts')->name('layouts.')->controller(WorkspaceLayoutController::class)->group(function () {
@@ -90,6 +93,8 @@ Route::prefix('pro')->name('pro.')->group(function () {
                             Route::get('/', [PurchaseController::class, 'show'])->name('purchase');
                             Route::post('/repeats', [PurchaseController::class, 'repeats'])
                                 ->middleware(['pro.permission:marketplaces.update', 'pro.permission:instances.update'])->name('repeats');
+                            Route::post('/correct', [PurchaseController::class, 'correct'])
+                                ->middleware(['pro.permission:marketplaces.update', 'pro.permission:instances.update'])->name('correct');
                             Route::post('/amount', [PurchaseController::class, 'amount'])
                                 ->middleware(['pro.permission:marketplaces.update', 'pro.permission:instances.update'])->name('amount');
                             Route::post('/pickup', [PurchaseController::class, 'pickup'])
@@ -169,6 +174,7 @@ Route::prefix('pro')->name('pro.')->group(function () {
                 Route::middleware(['pro.permission:orders.update', 'pro.permission:orders.all'])->group(function () {
                     Route::get('create', 'create')->name('create');
                     Route::post('/', 'store')->name('store');
+                    Route::post('{order}/receive', 'receive')->whereNumber('order')->name('receive');
                     Route::put('{order}', 'update')->whereNumber('order')->name('update');
                 });
             });

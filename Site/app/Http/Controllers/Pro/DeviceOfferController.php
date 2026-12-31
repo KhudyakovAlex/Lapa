@@ -10,6 +10,7 @@ use App\Services\OfferWriter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class DeviceOfferController extends Controller
 {
@@ -22,21 +23,16 @@ class DeviceOfferController extends Controller
         if ($request->boolean('check')) {
             return response()->json(['exists' => $matches->isNotEmpty()]);
         }
-        $models = DeviceModel::with('category')->orderBy('title')->get();
+        $models = DeviceModel::with(['category:id,title', 'protocolEntry:code,title'])
+            ->orderBy('title')->get(['id', 'category_id', 'title', 'archived_at', 'protocol']);
 
         return response()->json([
             'models' => $models->map(fn (DeviceModel $model) => $this->ozonModel($model)),
             'matches' => $matches->map(fn (DeviceOffer $offer) => $offer->only([
                 'id', 'device_model_id', 'price', 'delivery_from', 'delivery_to', 'rating', 'reviews_count',
                 'sales_count', 'seller', 'seller_rating', 'seller_rating_percent',
-            ]) + ['revision' => $this->revision($offer), 'checked_on' => $offer->checked_on?->toDateString()]),
+            ]) + ['revision' => $offer->revision(), 'checked_on' => $offer->checked_on?->toDateString()]),
         ]);
-    }
-
-    private function revision(DeviceOffer $offer): string
-    {
-        // updated_at имеет точность до секунды, учитываем и значения полей.
-        return hash('sha256', $offer->toJson());
     }
 
     private function ozonModel(DeviceModel $model): array
@@ -77,7 +73,7 @@ class DeviceOfferController extends Controller
             ]);
             $offer = DB::transaction(function () use ($model, $input, $data) {
                 $current = $model->offers()->lockForUpdate()->find($input['offer_id']);
-                abort_if(! $current || $this->revision($current) !== $input['revision']
+                abort_if(! $current || $current->revision() !== $input['revision']
                     || OfferWriter::ozonSku($current->url) !== OfferWriter::ozonSku($data['url']), 409);
                 $changes = array_filter($data, fn ($value) => $value !== null);
                 if ($current->seller && isset($changes['seller'])) {
@@ -147,7 +143,20 @@ class DeviceOfferController extends Controller
     public function update(Request $request, DeviceOffer $offer)
     {
         $data = OfferWriter::validate($request->all());
-        $offer->update($data);
+        DB::transaction(function () use ($offer, $data, $request) {
+            $model = DeviceModel::lockForUpdate()->findOrFail($offer->device_model_id);
+            $current = $model->offers()->lockForUpdate()->findOrFail($offer->id);
+            if ($request->input('revision') !== $current->revision()) {
+                throw ValidationException::withMessages(['revision' => 'Предложение изменилось. Откройте его заново и сравните условия.']);
+            }
+            if ($existing = OfferWriter::duplicate($model, $data, $offer->id)) {
+                throw ValidationException::withMessages(['url' => 'Откройте для обновления предложение №'.$existing->id.'.']);
+            }
+            if (! $request->has('checked_on')) {
+                unset($data['checked_on']);
+            }
+            $current->update($data);
+        });
 
         return back()->with('status', 'Предложение сохранено.');
     }

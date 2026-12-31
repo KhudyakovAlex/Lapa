@@ -26,6 +26,7 @@
                     @csrf
                     @if ($issue->exists) @method('put') @endif
                     <input type="hidden" name="_issue" value="{{ $key }}">
+                    <input type="hidden" name="revision" value="{{ $field('revision') }}">
                     <fieldset @disabled(! $canEdit)>
                         <div class="two-col">
                             <label class="field">Этап обнаружения
@@ -39,6 +40,7 @@
                                 <input name="detected_on" type="date" required max="{{ $today }}" value="{{ $field('detected_on', $today) }}">
                             </label>
                         </div>
+                        <label><input type="checkbox" name="blocking" value="1" @checked($field('blocking'))> Блокирует использование до решения</label>
                         <label class="field">Тип проблемы
                             <input name="kind" type="text" required maxlength="100" placeholder="Например, потеря связи" value="{{ $field('kind') }}">
                         </label>
@@ -58,6 +60,7 @@
                         @if ($canEdit)<button class="btn btn-primary">Сохранить проблему</button>@endif
                     </fieldset>
                 </form>
+                @include('pro._history', ['record' => $issue, 'history' => $histories->get($issue->id, collect())])
             </details>
         @endforeach
     </div>

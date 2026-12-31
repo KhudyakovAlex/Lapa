@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\MarketplaceDirectory;
+use App\Services\ProHistory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -62,7 +63,7 @@ class MarketplacePurchase extends Model
         $count = $this->quantity * $rule['units_per_pack'];
         $total = self::kopecks($this->suggestedAmount() ?? '0');
 
-        return $rule['trusted'] && $rule['eligible'] && $rule['title'] === $this->title
+        return filled($this->seller) && $rule['trusted'] && $rule['eligible'] && $rule['title'] === $this->title
             && $count <= self::MAX_UNITS && $total > 0 && $total <= min(999999999999, 9999999999 * $count)
             && in_array($this->status, ['Оформлен', 'Собран', 'Ожидает отправки', 'Ожидаем', 'Доставим',
                 'Задерживается', 'Заказ задерживается', ...self::SHIPPED], true);
@@ -203,7 +204,7 @@ class MarketplacePurchase extends Model
 
     public function instances(): HasMany
     {
-        return $this->hasMany(DeviceInstance::class)->orderBy('purchase_unit');
+        return $this->hasMany(DeviceInstance::class)->whereNotNull('purchase_unit')->orderBy('purchase_unit');
     }
 
     private static function kopecks(string $amount): int
@@ -248,6 +249,13 @@ class MarketplacePurchase extends Model
         $this->confirmed_amount = self::rubles($total);
         $this->save();
 
+        $this->addUnits(0, $count, $total, $actor, $date);
+
+        return true;
+    }
+
+    private function addUnits(int $existing, int $count, int $total, string $actor, string $date): void
+    {
         $base = intdiv($total, $count);
         $remainder = $total % $count;
         $common = ['status' => 'ordered', 'created_at' => now(), 'updated_at' => now()];
@@ -256,7 +264,7 @@ class MarketplacePurchase extends Model
             'supplier' => $this->seller ?: $this->shopLabel(),
             'purchase_order' => 'Закупка №'.$this->id,
         ];
-        for ($start = 0; $start < $count; $start += 500) {
+        for ($start = $existing; $start < $count; $start += 500) {
             $rows = [];
             for ($i = $start; $i < min($start + 500, $count); $i++) {
                 $rows[] = $unit + [
@@ -267,12 +275,75 @@ class MarketplacePurchase extends Model
             DeviceInstance::insert($rows);
         }
 
-        $this->instances()->select('id')->chunk(500, function ($items) use ($common, $actor, $date) {
+        $this->instances()->where('purchase_unit', '>', $existing)->select('id')->chunk(500, function ($items) use ($common, $actor, $date) {
             DeviceInstanceEvent::insert($items->map(fn ($item) => $common + [
                 'device_instance_id' => $item->id, 'actor' => $actor, 'occurred_on' => $date,
             ])->all());
         });
 
-        return true;
+    }
+
+    // Заказ и подключение заблокированы вызывающим кодом. Существующие номера не удаляем.
+    public function correct(array $data, string $actor): void
+    {
+        $model = DeviceModel::lockForUpdate()->findOrFail($data['device_model_id']);
+        $size = $this->units_per_pack ? (int) ($data['units_per_pack'] ?? 0) : null;
+        $count = (int) $data['quantity'] * $size;
+        if ($this->review_revision != (int) $data['review_revision'] || ($this->units_per_pack && ! $size) || $count > self::MAX_UNITS) {
+            throw ValidationException::withMessages(['quantity' => 'Проверьте версию и число устройств в партии.']);
+        }
+        $old = ['Модель' => $this->device_model_id, 'Упаковок' => $this->quantity, 'В упаковке' => $this->units_per_pack];
+        if ($this->marketplace_account_id && $this->product_id) {
+            self::where('marketplace_account_id', $this->marketplace_account_id)->where('product_id', $this->product_id)
+                ->where('variant', $this->variant)->where('seller', $this->seller)->update(['trust_repeats' => false]);
+        }
+        $this->device_model_id = $model->id;
+        $this->quantity = (int) $data['quantity'];
+        $this->units_per_pack = $size;
+        $this->trust_repeats = false;
+        $this->review_revision++;
+        $this->save();
+        $cancelled = [];
+        if ($count) {
+            $units = $this->instances()->lockForUpdate()->get();
+            $total = self::kopecks($this->confirmed_amount);
+            if ($total > 9999999999 * $count) {
+                throw ValidationException::withMessages(['quantity' => 'Слишком высокая стоимость единицы.']);
+            }
+            $model->archiveIfUnlisted();
+            $today = now('Europe/Moscow')->toDateString();
+            $ids = $units->modelKeys();
+            if (DB::table('kit_device_instances')->whereIn('device_instance_id', $ids)->lockForUpdate()->exists()
+                || DB::table('hub_device_instances')->whereIn('device_instance_id', $ids)->lockForUpdate()->exists()) {
+                throw ValidationException::withMessages(['quantity' => 'Сначала исключите экземпляры из сборок.']);
+            }
+            foreach ($units as $unit) {
+                if (! in_array($unit->status, ['ordered', 'incoming', 'stored'], true)) {
+                    throw ValidationException::withMessages(['quantity' => 'Есть выбывшие или занятые экземпляры. Сначала сверьте их состояние.']);
+                }
+                if ($unit->purchase_unit > $count) {
+                    if ($unit->status === 'stored' || $unit->firstReceipt()->exists()) {
+                        throw ValidationException::withMessages(['quantity' => 'Корректировка затрагивает уже принятый номер '.DeviceInstance::number($unit->id).'.']);
+                    }
+                    $cancelled[] = DeviceInstance::number($unit->id);
+                    $unit->purchase_unit = null;
+                    $unit->unit_cost = '0.00';
+                    $unit->saveRevision(['status' => 'cancelled'], $unit->revision, $actor, $today);
+
+                    continue;
+                }
+                $unit->device_model_id = $model->id;
+                $unit->unit_cost = self::rubles(intdiv($total, $count) + ($unit->purchase_unit <= $total % $count ? 1 : 0));
+                $unit->revision++;
+                $unit->save();
+            }
+            if ($count > $units->count()) {
+                $this->addUnits($units->count(), $count, $total, $actor, $today);
+            }
+        }
+        ProHistory::record($this, 'Корректировка закупки', $old + [
+            'Новая модель' => $model->id, 'Теперь упаковок' => $this->quantity, 'Теперь в упаковке' => $size,
+            'Сняты с учёта' => $cancelled, 'Причина' => $data['reason'],
+        ]);
     }
 }

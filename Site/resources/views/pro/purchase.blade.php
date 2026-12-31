@@ -36,6 +36,30 @@
             </details>
         @endif
         @if ($errors->any()) <p class="errors">{{ $errors->first() }}</p> @endif
+        @if ($canUpdate)
+            <details>
+                <summary>{{ $purchase->units_per_pack ? 'Корректировка партии' : 'Исправить позицию' }}</summary>
+                <form method="post" action="{{ route('pro.marketplaces.correct',$purchase) }}">
+                    @csrf
+                    <input type="hidden" name="review_revision" value="{{ $purchase->review_revision }}">
+                    <label class="field">Модель
+                        <select name="device_model_id" required>
+                            @foreach ($models as $model)
+                                <option value="{{ $model->id }}" @selected($purchase->device_model_id===$model->id)>№{{ $model->id }} · {{ $model->displayTitle() }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <label class="field">Упаковок<input name="quantity" type="number" min="1" max="10000" required value="{{ $purchase->quantity }}"></label>
+                    @if ($purchase->units_per_pack)
+                        <label class="field">Штук в упаковке<input name="units_per_pack" type="number" min="1" max="10000" required value="{{ $purchase->units_per_pack }}"></label>
+                        <p class="hint">Общая сумма сохранится. Недостающие номера будут созданы, лишние ожидаемые с конца партии отменены. Автосоздание повторов отключится.</p>
+                    @endif
+                    <label class="field">Причина исправления<input name="reason" required maxlength="1000"></label>
+                    <button class="btn">Подтвердить исправление</button>
+                </form>
+            </details>
+        @endif
+        @include('pro._history',['record'=>$purchase])
         @if (!$purchase->units_per_pack)
             <h2>Заказано упаковок — {{ $purchase->quantity }}</h2>
             @if ($canUpdate)

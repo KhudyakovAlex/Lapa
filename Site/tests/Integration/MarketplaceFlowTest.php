@@ -7,6 +7,7 @@ use App\Models\DeviceOffer;
 use App\Models\MarketplacePurchase;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\Warehouse;
 use Database\Seeders\AccessSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -50,7 +51,8 @@ class MarketplaceFlowTest extends TestCase
 
         // Node передаёт запросы Pro прямо тестовому клиенту Laravel через два канала
         // процесса. Нет HTTP-сервера, подключения к запущенному Pro и сохранённых заказов.
-        $this->reply(['owner' => $owner->id, 'other' => $other->id, 'today' => now('Europe/Moscow')->toDateString()]);
+        $warehouse = Warehouse::create(['title' => 'Склад', 'address' => 'Дом', 'latitude' => 57, 'longitude' => 39]);
+        $this->reply(['warehouse' => $warehouse->id, 'owner' => $owner->id, 'other' => $other->id, 'today' => now('Europe/Moscow')->toDateString()]);
         while (($line = fgets(STDIN)) !== false) {
             $call = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
             $this->assertArrayHasKey($call['user'], $users);
@@ -67,7 +69,8 @@ class MarketplaceFlowTest extends TestCase
         $this->assertDatabaseCount('device_instance_events', 14);
         $this->assertDatabaseCount('marketplace_status_events', 3);
         $this->assertDatabaseMissing('marketplace_purchases', ['product_id' => '987']);
-        $repeat = MarketplacePurchase::where('automatic', true)->sole();
+        $repeat = MarketplacePurchase::where('user_id', $owner->id)->where('quantity', 2)->sole();
+        $this->assertSame($repeat->shop !== 'wb', (bool) $repeat->automatic);
         $this->assertSame($owner->id, $repeat->user_id);
         $this->assertSame(2, $repeat->quantity);
         $this->assertSame(2, $repeat->units_per_pack);

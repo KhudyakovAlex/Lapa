@@ -22,6 +22,11 @@ class Employee extends Model
         return ['address_details' => 'array'];
     }
 
+    public function canExecute(): bool
+    {
+        return $this->user?->status === 'active' && Order::visibleTo($this->user) && $this->user->hasPermission('orders', 'update');
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

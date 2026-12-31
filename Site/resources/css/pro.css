@@ -76,6 +76,13 @@ nav a.active,nav a:hover,nav button:hover,header button:hover,header .client-lin
 .pane[data-panel="map"] main:has(.map-layers) .am-map-message { top:46px; }
 [data-pin-type="warehouse"] { --pin-color:#ff935c; }
 [data-pin-type="order"] { --pin-color:#ef9cfa; }
+[data-pin-type="order-history"] { --pin-color:#abb3c6; }
+.pane [data-order-form] [hidden] { display:none; }
+.pane [data-works] { flex:1 1 190px; }
+.pane [data-works] label { display:inline-flex; align-items:center; gap:5px; margin:4px 0; }
+.pane [data-works] legend { margin-bottom:5px; }
+.pane [data-handover] { display:block; margin-bottom:10px; }
+.pane input[name="reason"] { min-width:0; max-width:100%; }
 .pane td[data-pin-type="order"] a { color:var(--pin-color); }
 .pane[data-panel="map"] main:has(.map-layers label:nth-child(5)) .am-map-message { top:132px; }
 [data-pin-type="courier"] { --pin-color:#55dfaa; }
@@ -85,6 +92,7 @@ nav a.active,nav a:hover,nav button:hover,header button:hover,header .client-lin
 .pane .map-layers label:has(input:not(:checked)) { color:var(--muted); }
 .pane .map-layers label:hover { background:#ffffff0a; }
 .pane[data-panel="map"] main:has(.map-layers label + label) .am-map-message { top:110px; }
+.pane[data-panel="map"] main:has(.map-layers label:nth-child(6)) .am-map-message { top:156px; }
 .pane td.object-number { color:var(--pin-color); font-weight:700; font-variant-numeric:tabular-nums; }
 .pane [data-pro-map] { flex:1; min-height:0; background:#0f1218; }
 .warehouse-placement { display:flex; gap:9px; align-items:center; }

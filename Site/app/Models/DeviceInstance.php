@@ -7,11 +7,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class DeviceInstance extends Model
 {
     public const STAGES = [
+        'mounted' => 'В хабе', 'transfer' => 'В пути между складами',
         'ordered' => 'Заказан', 'incoming' => 'В пути на склад', 'stored' => 'На складе',
         'setup' => 'На настройке', 'ready' => 'Готов к отправке', 'shipped' => 'Отправлен клиенту',
         'active' => 'В эксплуатации', 'returned' => 'Возвращён', 'retired' => 'Списан',
@@ -42,10 +44,43 @@ class DeviceInstance extends Model
         return sprintf('LAPA-%08d', $id);
     }
 
+    public function blockingIssues(): HasMany
+    {
+        return $this->issues()->where('blocking', true)->where('status', '!=', 'resolved');
+    }
+
+    public function checkStock(?int $warehouse): void
+    {
+        if (! $warehouse || $this->warehouse_id !== $warehouse || $this->status !== 'stored' || $this->destination_id || $this->blockingIssues()->lockForUpdate()->exists()) {
+            throw ValidationException::withMessages(['device_instance_id' => 'Нужен доступный экземпляр на складе хаба без блокирующих проблем.']);
+        }
+    }
+
+    public function moveWithHub(Hub $hub, bool $detach = false): void
+    {
+        $this->warehouse_id = $hub->warehouse_id;
+        $this->status = $detach ? 'stored' : 'mounted';
+        $this->location = null;
+        $this->tracking = null;
+        $this->revision++;
+        $this->save();
+        $this->recordEvent(auth()->user()->login, now('Europe/Moscow')->toDateString());
+    }
+
     public function availableStages(): array
     {
+        $stages = array_diff_key(self::STAGES, array_flip(['mounted', 'transfer']));
+        if (! $this->exists) {
+            return $stages;
+        }
+        if ($this->awaiting_return || in_array($this->status, ['shipped', 'active'], true)) {
+            return array_intersect_key($stages, array_flip(['shipped', 'active', 'returned']));
+        }
+        if (in_array($this->status, ['mounted', 'transfer', 'retired', 'cancelled', 'supplier_return'], true)) {
+            return [$this->status => self::STAGES[$this->status]];
+        }
         if (! $this->marketplace_purchase_id) {
-            return self::STAGES;
+            return $stages;
         }
 
         $allowed = match ($this->status) {
@@ -65,7 +100,7 @@ class DeviceInstance extends Model
     }
 
     // Вызывается под блокировкой строки как из карточки, так и при групповой приёмке.
-    public function saveRevision(array $fields, int $revision, string $actor, string $date): void
+    public function saveRevision(array $fields, int $revision, string $actor, string $date, bool $delivery = false): void
     {
         if ($this->revision !== $revision) {
             throw ValidationException::withMessages(['revision' => 'Карточка изменилась. Откройте её заново.']);
@@ -79,8 +114,26 @@ class DeviceInstance extends Model
         if ($this->marketplace_purchase_id) {
             unset($fields['unit_cost'], $fields['supplier'], $fields['purchase_order']);
         }
+        $previous = $this->status;
+        if ($this->status === 'mounted') {
+            unset($fields['location'], $fields['tracking']);
+        }
         $this->fill($fields);
-        if (! in_array($this->status, self::STORAGE_STAGES, true)) {
+        if (! $delivery && $this->isDirty(['status', 'warehouse_id'])) {
+            if ($this->destination_id || ($this->isDirty('warehouse_id') && $this->getOriginal('warehouse_id') && $this->warehouse_id)) {
+                throw ValidationException::withMessages(['warehouse_id' => 'Используйте отправку и приёмку между складами.']);
+            }
+            if (DB::table('kit_device_instances')->where('device_instance_id', $this->id)->lockForUpdate()->exists()) {
+                throw ValidationException::withMessages(['status' => 'Сначала исключите устройство из комплекта или оформите возврат комплекта.']);
+            }
+            if (in_array($this->status, ['shipped', 'active', 'ready'], true) && $this->blockingIssues()->exists()) {
+                throw ValidationException::withMessages(['status' => 'Сначала устраните блокирующую проблему.']);
+            }
+        }
+        if ($previous !== $this->status && in_array($this->status, ['active', 'shipped', 'returned'], true)) {
+            $this->awaiting_return = $this->status !== 'returned';
+        }
+        if ($this->status !== 'mounted' && ! in_array($this->status, self::STORAGE_STAGES, true)) {
             $this->warehouse_id = null;
         }
         if ($this->isDirty('warehouse_id')) {

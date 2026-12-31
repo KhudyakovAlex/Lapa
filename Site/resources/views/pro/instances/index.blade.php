@@ -59,7 +59,7 @@
                         @isset($warehouses) data-warehouse="{{ $item->warehouse_id ?? 'none' }}" @endisset
                         data-problems="{{ $item->open_issues }}" data-extra="{{ $item->model->category->title }} {{ $item->serial }} {{ $item->ieee }} {{ $item->tracking }} {{ $item->supplier }}">
                         <td><input type="checkbox" data-print-number="{{ $number }}" aria-label="Печатать {{ $number }}"></td>
-                        <td>@include('pro._photo_thumbnail', ['photoUrl' => $photoUrls->get($item->id)])</td>
+                        <td>@if ($photoUrl = $photoUrls->get($item->id)) @include('pro._photo_thumbnail') @endif</td>
                         <td data-value="{{ $item->id }}"><a data-open-panel="instance" href="{{ route('pro.instances.show', $item) }}">{{ $number }}</a></td>
                         <td>
                             @if ($canOpenModel)

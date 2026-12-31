@@ -269,4 +269,33 @@ class PurchaseTest extends TestCase
         $this->get('/pro/instances/'.$this->purchase->instances()->first()->id)->assertOk()->assertDontSee('Открыть закупку');
         $this->get('/pro/instances')->assertOk()->assertDontSee('Мой аккаунт')->assertDontSee('987654321-123');
     }
+
+    public function test_correction_keeps_existing_labels_cost_and_history(): void
+    {
+        $other = CatalogCategory::create(['title' => 'Другое'])->models()->create(['title' => 'Датчик']);
+        $data = ['review_revision' => 0, 'quantity' => 2, 'device_model_id' => $other->id, 'reason' => 'Уточнена упаковка'];
+        $this->post($this->path.'/correct', $data)->assertSessionHasNoErrors();
+        $this->assertSame($other->id, $this->purchase->refresh()->device_model_id);
+        $this->post($this->path.'/units', $this->batch)->assertSessionHasNoErrors();
+        $original = $this->purchase->instances()->pluck('id')->all();
+        $this->post($this->path.'/correct', ['review_revision' => 1, 'quantity' => 3, 'units_per_pack' => 2] + $data)->assertSessionHasNoErrors();
+        $this->assertSame($original, $this->purchase->instances()->pluck('id')->all());
+        $this->post($this->path.'/correct', ['review_revision' => 2, 'quantity' => 1, 'units_per_pack' => 4] + $data)->assertSessionHasNoErrors();
+        $this->assertSame(4, $this->purchase->instances()->count());
+        $this->assertDatabaseCount('device_instances', 6);
+        $this->post($this->path.'/correct', ['review_revision' => 3, 'quantity' => 5, 'units_per_pack' => 1] + $data)->assertSessionHasNoErrors();
+        $this->assertSame(5, $this->purchase->instances()->count());
+        $this->assertEqualsWithDelta(100.01, $this->purchase->instances()->sum('unit_cost'), 0.001);
+        $this->get($this->path)->assertOk()->assertSee('Уточнена упаковка');
+    }
+
+    public function test_disconnected_history_protects_owner_from_duplicate_import(): void
+    {
+        $this->delete('/pro/marketplaces/1')->assertRedirect();
+        $key = (string) Str::uuid();
+        $this->post('/pro/marketplaces', ['shop' => 'ozon', 'name' => 'Основной', 'connection_key' => $key]);
+        $row = $this->purchase->only(['line_key', 'device_model_id', 'order_number', 'quantity', 'title']);
+        $this->postJson('/pro/marketplaces/2/purchases', ['connection_key' => $key, 'rows' => [$row]])->assertJsonValidationErrors('rows');
+        $this->assertDatabaseCount('marketplace_purchases', 1);
+    }
 }

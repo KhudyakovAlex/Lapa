@@ -5,7 +5,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './map.css';
 import { installRegionNavigation } from './regions';
 import { empty, houseNumberZoom, interactiveBuildings, layerAnchors, mapStyle, russiaView } from './style';
-import { openRelease, readCurrent, readJson } from './tiles';
+import { openRelease } from './tiles';
+import { readCurrent, readJson } from './json';
 
 const reasons = { contour: 'Контур здания', point: 'Адресная точка', text: 'Положение дома неизвестно',
     ambiguous: 'Несколько объектов', none: 'Адрес не найден' };

@@ -13,9 +13,9 @@
         <button type="button" class="btn service-action" data-tree-action="collapse" title="Свернуть всё" aria-label="Свернуть всё"></button>
     </div>
     <a data-open-panel="models" class="cat-title all-models" href="{{ route('pro.catalog.models.index') }}">Все модели ({{ $total }})</a>
-    @forelse ($roots as $category)
-        @include('pro.catalog._category', ['category' => $category])
-    @empty
+    @if ($roots->isNotEmpty())
+        @include('pro.catalog._category')
+    @else
         <div class="card"><p class="hint">Каталог пуст. Добавьте первую категорию.</p></div>
-    @endforelse
+    @endif
 @endsection

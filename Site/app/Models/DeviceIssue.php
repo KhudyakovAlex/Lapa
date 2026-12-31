@@ -8,5 +8,5 @@ class DeviceIssue extends Model
 {
     public const STATES = ['open' => 'Открыта', 'working' => 'В работе', 'resolved' => 'Решена'];
 
-    protected $fillable = ['stage', 'kind', 'description', 'detected_on', 'status', 'solution', 'resolved_on'];
+    protected $fillable = ['blocking', 'stage', 'kind', 'description', 'detected_on', 'status', 'solution', 'resolved_on'];
 }

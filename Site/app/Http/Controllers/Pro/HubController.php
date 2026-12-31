@@ -8,6 +8,9 @@ use App\Models\Hub;
 use App\Models\HubFirmwareVersion;
 use App\Models\HubModel;
 use App\Models\Warehouse;
+use App\Services\KitDelivery;
+use App\Services\ProHistory;
+use App\Services\StockTransfer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -41,7 +44,7 @@ class HubController extends Controller
                 $available = DeviceInstance::where('status', 'stored')
                     ->where('warehouse_id', $hub->warehouse_id)
                     ->whereIn('device_model_id', $hub->hubModel->slots->pluck('device_model_id'))
-                    ->doesntHave('hubs')->orderBy('id')->get()->groupBy('device_model_id');
+                    ->doesntHave('hubs')->doesntHave('blockingIssues')->orderBy('id')->get()->groupBy('device_model_id');
             }
         }
 
@@ -57,6 +60,12 @@ class HubController extends Controller
 
     public function update(Request $request, Hub $hub)
     {
+        if ($request->has('movement')) {
+            abort_unless(Warehouse::visibleTo($request->user()), 403);
+            StockTransfer::move($request, $hub);
+
+            return back()->with('status', 'Перемещение зарегистрировано.');
+        }
         $fields = $this->fields($request, $hub);
         DB::transaction(function () use ($hub, $fields, $request) {
             $current = Hub::lockForUpdate()->findOrFail($hub->id);
@@ -66,18 +75,43 @@ class HubController extends Controller
                     : 'Перед вводом в эксплуатацию проверьте хаб и сохраните состояние «Готов».';
                 throw ValidationException::withMessages(['status' => $message]);
             }
+            $previous = $current->status;
             $current->fill($fields);
+            if ($current->destination_id || ($current->warehouse_id && $current->getOriginal('warehouse_id') && $current->isDirty('warehouse_id'))) {
+                throw ValidationException::withMessages(['warehouse_id' => 'Для смены склада используйте отправку и приёмку.']);
+            }
+            if ($current->isDirty(['warehouse_id', 'status', 'firmware_version_id', 'hub_model_id'])) {
+                KitDelivery::ensureFree($current->id);
+            }
+            if ($current->isDirty('firmware_version_id') && ! $current->firmware_version_id && in_array($current->status, ['ready', 'active'], true)) {
+                throw ValidationException::withMessages(['firmware_version_id' => 'Укажите версию прошивки.']);
+            }
+            if ($current->isDirty('firmware_version_id') && in_array($previous, ['ready', 'active'], true)) {
+                if (! $current->warehouse_id) {
+                    throw ValidationException::withMessages(['warehouse_id' => 'Для перепроверки верните хаб на склад.']);
+                }
+                $current->status = 'assembly';
+                $current->inspection = null;
+            }
             if ($current->isDirty('hub_model_id') && $current->parts()->exists()) {
                 throw ValidationException::withMessages(['hub_model_id' => 'Перед сменой модели снимите установленные комплектующие.']);
             }
             $current->checkReadiness();
+            if ($current->status === 'ready' && ($previous !== 'ready' || ! $current->inspection)) {
+                $current->inspection = ['Версия' => $current->firmware_version_id, 'Сотрудник' => $request->user()->login,
+                    'Проверен' => now('Europe/Moscow')->toDateTimeString(),
+                    'Состав' => $current->parts()->get()->map(fn ($part) => DeviceInstance::number($part->id))->all()];
+                ProHistory::record($current, 'Проверка готовности', $current->inspection);
+            }
+            if ($current->status === 'active' && ! $current->inspection && $previous !== 'active') {
+                throw ValidationException::withMessages(['status' => 'Сначала подтвердите готовность с текущей прошивкой.']);
+            }
+            if (in_array($current->status, ['assembly', 'retired'], true)) {
+                $current->inspection = null;
+            }
             $current->save();
             if ($current->wasChanged('warehouse_id')) {
-                $date = now('Europe/Moscow')->toDateString();
-                foreach ($current->parts()->lockForUpdate()->get() as $part) {
-                    $part->saveRevision(['warehouse_id' => $current->warehouse_id, 'status' => $part->status],
-                        $part->revision, $request->user()->login, $date);
-                }
+                $current->syncParts();
             }
         }, 3);
 
@@ -107,6 +141,11 @@ class HubController extends Controller
             if (! $hub->warehouse_id || $part->warehouse_id !== $hub->warehouse_id) {
                 throw ValidationException::withMessages(['device_instance_id' => 'Хаб и деталь должны находиться на одном складе.']);
             }
+            KitDelivery::ensureFree($hub->id);
+            $part->checkStock($hub->warehouse_id);
+            $part->moveWithHub($hub);
+            ProHistory::record($hub, 'Установка детали', ['Номер' => DeviceInstance::number($part->id), 'Позиция' => $slot->id]);
+            ProHistory::record($part, 'Установка в хаб', ['Хаб' => $hub->id]);
             $hub->parts()->attach($part->id, ['hub_model_slot_id' => $slot->id]);
         }, 3);
 
@@ -115,9 +154,23 @@ class HubController extends Controller
 
     public function removePart(Hub $hub, DeviceInstance $instance)
     {
+        request()->validate(['reason' => ['required', 'string', 'max:500']]);
         DB::transaction(function () use ($hub, $instance) {
             $current = Hub::lockForUpdate()->findOrFail($hub->id);
-            if ($current->parts()->detach($instance->id) && in_array($current->status, ['ready', 'active'], true)) {
+            KitDelivery::ensureFree($current->id);
+            if (! $current->warehouse_id) {
+                throw ValidationException::withMessages(['warehouse_id' => 'Перед демонтажом примите хаб на склад.']);
+            }
+            $part = DeviceInstance::lockForUpdate()->findOrFail($instance->id);
+            if (! $current->parts()->detach($instance->id)) {
+                return;
+            }
+            $part->moveWithHub($current, true);
+            $details = ['Номер' => DeviceInstance::number($part->id), 'Хаб' => $current->id, 'Причина' => request()->input('reason')];
+            ProHistory::record($current, 'Снятие детали', $details);
+            ProHistory::record($part, 'Снятие детали', $details);
+            if (in_array($current->status, ['ready', 'active'], true)) {
+                $current->inspection = null;
                 $current->update(['status' => 'assembly']);
             }
         }, 3);

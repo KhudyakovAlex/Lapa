@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\ProAccess;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -25,6 +26,9 @@ class ProAuth
             return redirect()->route('pro.login')->withErrors(['login' => 'Доступ запрещён.']);
         }
 
+        if ($request->isMethod('GET')) {
+            $request->attributes->set(ProAccess::class, new ProAccess);
+        }
         $response = $next($request);
         $response->headers->set('X-Robots-Tag', 'noindex, nofollow');
 

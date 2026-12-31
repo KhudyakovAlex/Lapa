@@ -50,7 +50,7 @@ class MarketplaceController extends Controller
     {
         $rows = DB::table('marketplace_purchases as p')
             ->join('device_models as m', 'm.id', '=', 'p.device_model_id')
-            ->leftJoin('device_instances as i', 'i.marketplace_purchase_id', '=', 'p.id')
+            ->leftJoin('device_instances as i', fn ($join) => $join->on('i.marketplace_purchase_id', '=', 'p.id')->whereNotNull('i.purchase_unit'))
             ->where('p.user_id', $user)
             ->select('p.id', 'p.shop', 'p.account_name', 'p.pickup_place', 'p.marketplace_account_id', 'm.title', 'm.archived_at',
                 'p.observed_status', 'p.status', 'i.status as stage')
@@ -202,6 +202,16 @@ class MarketplaceController extends Controller
         ];
     }
 
+    // Сериализуем импорт владельца по площадке, в том числе из разных подключений.
+    private function priorLines(int $user, object $record, array $rows)
+    {
+        DB::table('users')->lockForUpdate()->find($user);
+
+        return MarketplacePurchase::where('user_id', $user)->where('shop', $record->shop)
+            ->where(fn ($q) => $q->whereNull('marketplace_account_id')->orWhere('marketplace_account_id', '!=', $record->id))
+            ->whereIn('line_key', array_column($rows, 'line_key'))->lockForUpdate()->pluck('id', 'line_key');
+    }
+
     public function reconcile(Request $request, int $account): JsonResponse
     {
         $user = $request->user()->id;
@@ -227,10 +237,11 @@ class MarketplaceController extends Controller
             if (! $rows) {
                 return [$created, $changed];
             }
+            $prior = $this->priorLines($user, $record, $rows);
             $rules = PurchaseRules::forAccount($user, $account, $record->shop);
             $remaining = MarketplacePurchase::MAX_UNITS;
             foreach ($rows as $row) {
-                if ($known->has($row['line_key'])) {
+                if ($known->has($row['line_key']) || $prior->has($row['line_key'])) {
                     continue;
                 }
                 $item = (new MarketplacePurchase)->forceFill($row + [
@@ -270,8 +281,12 @@ class MarketplaceController extends Controller
             // Блокировка подключения сериализует параллельные подтверждения из разных вкладок.
             $known = DB::table('marketplace_purchases')->where('marketplace_account_id', $account)
                 ->whereIn('line_key', array_column($rows, 'line_key'))->pluck('device_model_id', 'line_key');
+            $prior = $this->priorLines($user, $record, $rows);
             $count = 0;
             foreach ($rows as $row) {
+                if ($previous = $prior->get($row['line_key'])) {
+                    throw ValidationException::withMessages(['rows' => 'Позиция уже есть в истории, закупка №'.$previous.'. Сверьте её перед импортом.']);
+                }
                 if (isset($known[$row['line_key']])) {
                     if ($known[$row['line_key']] != $row['device_model_id']) {
                         throw ValidationException::withMessages(['rows' => 'Позиция уже привязана к другой модели. Повторите синхронизацию.']);

@@ -1,4 +1,8 @@
-@php $hasContent = $category->children->isNotEmpty(); @endphp
+{{-- Один скомпилированный шаблон на всё дерево, без повторного открытия файла для каждого узла. --}}
+@php
+    $renderCategory = function ($category) use (&$renderCategory, $canUpdate) {
+        $hasContent = $category->children->isNotEmpty();
+@endphp
 <details class="tree-cat {{ $hasContent ? '' : 'tree-leaf' }}" data-category="{{ $category->id }}">
     <summary>
         <a data-open-panel="models" class="cat-title" href="{{ route('pro.catalog.models.index', ['category' => $category->id]) }}">{{ $category->title }} ({{ $category->modelCount }})</a>
@@ -8,9 +12,11 @@
         @endif
     </summary>
     <div class="cat-body">
-        @foreach ($category->children as $child)
-            @include('pro.catalog._category', ['category' => $child])
-        @endforeach
+        @php
+            foreach ($category->children as $child) {
+                $renderCategory($child);
+            }
+        @endphp
     </div>
 </details>
 @if (($canUpdate ?? false) && ! $category->hub_part_key)
@@ -39,3 +45,9 @@
         @endif
     </div>
 @endif
+@php
+    };
+    foreach ($roots as $root) {
+        $renderCategory($root);
+    }
+@endphp

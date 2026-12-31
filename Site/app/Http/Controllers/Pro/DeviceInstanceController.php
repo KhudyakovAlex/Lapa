@@ -8,10 +8,13 @@ use App\Models\DeviceIssue;
 use App\Models\DeviceModel;
 use App\Models\MarketplacePurchase;
 use App\Models\Warehouse;
+use App\Services\ProHistory;
+use App\Services\StockTransfer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class DeviceInstanceController extends Controller
 {
@@ -44,7 +47,7 @@ class DeviceInstanceController extends Controller
         return view('pro.instances.card', [
             'instance' => new DeviceInstance(['status' => 'ordered']),
             'warehouses' => Warehouse::choices($request->user()),
-            'models' => DeviceModel::orderBy('title')->get(['id', 'title', 'protocol', 'archived_at']),
+            'models' => DeviceModel::with('protocolEntry:code,title')->orderBy('title')->get(['id', 'title', 'protocol', 'archived_at']),
             'selected' => $request->integer('model'),
             'today' => $this->today(),
         ]);
@@ -118,19 +121,41 @@ class DeviceInstanceController extends Controller
     public function store(Request $request)
     {
         $request->validate([
+            'batch_token' => ['required', 'uuid'],
             'device_model_id' => ['required', 'integer', 'exists:device_models,id'],
             'quantity' => ['required', 'integer', 'between:1,500'],
         ]);
+        if (in_array($request->input('status'), ['mounted', 'transfer'], true)) {
+            throw ValidationException::withMessages(['status' => 'Этап назначается только операцией перемещения или сборки.']);
+        }
         $fields = $this->fields($request);
         if (! in_array($fields['status'], DeviceInstance::STORAGE_STAGES, true)) {
             unset($fields['warehouse_id']);
         }
         $count = $request->integer('quantity');
-        $first = $this->withPhoto($request, function ($photo) use ($request, $fields, $count) {
+        $replayed = false;
+        $first = $this->withPhoto($request, function ($photo) use ($request, $fields, $count, &$replayed) {
             $model = DeviceModel::lockForUpdate()->findOrFail($request->integer('device_model_id'));
+            $previous = DeviceInstance::where('batch_token', $request->input('batch_token'))->lockForUpdate()->first();
+            if ($previous) {
+                if ($previous->batch_actor !== $request->user()->login || $previous->device_model_id !== $model->id) {
+                    throw ValidationException::withMessages(['batch_token' => 'Откройте новую форму партии.']);
+                }
+                if ($photo) {
+                    Storage::disk('local')->delete($photo);
+                }
+                $replayed = true;
+
+                return $previous;
+            }
             $model->archiveIfUnlisted();
             for ($i = 0; $i < $count; $i++) {
                 $item = $model->instances()->create($fields + ['photo' => $i === 0 ? $photo : null]);
+                if ($i === 0) {
+                    $item->batch_token = $request->input('batch_token');
+                    $item->batch_actor = $request->user()->login;
+                    $item->save();
+                }
                 $item->recordEvent($request->user()->login, $request->input('occurred_on'));
                 $first ??= $item;
             }
@@ -138,18 +163,54 @@ class DeviceInstanceController extends Controller
             return $first;
         });
 
-        return to_route('pro.instances.show', $first)->with('status', 'Создано экземпляров — '.$count.'.');
+        return to_route('pro.instances.show', $first)->with('status', $replayed ? 'Эта партия уже создана.' : 'Создано экземпляров — '.$count.'.');
     }
 
     public function update(Request $request, DeviceInstance $instance)
     {
-        $request->validate(['revision' => ['required', 'integer']]);
+        if ($request->has('movement')) {
+            abort_unless(Warehouse::visibleTo($request->user()), 403);
+            StockTransfer::move($request, $instance);
+
+            return back()->with('status', 'Перемещение зарегистрировано.');
+        }
+        $request->validate(['revision' => ['required', 'integer'], 'reason' => ['nullable', 'string', 'max:1000']]);
+        if ($request->boolean('restore')) {
+            $request->validate(['reason' => ['required', 'string', 'max:1000'], 'warehouse_id' => ['required', 'integer', 'exists:warehouses,id']]);
+            abort_unless(Warehouse::visibleTo($request->user()), 403);
+            DB::transaction(function () use ($instance, $request) {
+                $item = DeviceInstance::lockForUpdate()->findOrFail($instance->id);
+                if ($item->status !== 'retired' || $item->revision !== $request->integer('revision')) {
+                    throw ValidationException::withMessages(['revision' => 'Проверьте этап и версию экземпляра.']);
+                }
+                $item->warehouse_id = $request->integer('warehouse_id');
+                $item->status = 'stored';
+                $item->revision++;
+                $item->save();
+                $item->recordEvent($request->user()->login, $this->today());
+                ProHistory::record($item, 'Исправление списания', ['Причина' => $request->input('reason')]);
+            });
+
+            return back()->with('status', 'Списание исправлено.');
+        }
         $fields = $this->fields($request, $instance);
         $this->withPhoto($request, function ($photo) use ($request, $fields, $instance) {
             $item = DeviceInstance::lockForUpdate()->findOrFail($instance->id);
             $previous = $item->photo;
             if ($photo || $request->boolean('reset_photo')) {
                 $item->photo = $photo;
+            }
+            $changes = [];
+            if (! $item->marketplace_purchase_id) {
+                foreach (['supplier' => 'Поставщик', 'unit_cost' => 'Цена', 'purchase_order' => 'Заказ поставщика'] as $name => $title) {
+                    if (array_key_exists($name, $fields) && $fields[$name] != $item->$name) {
+                        $changes[$title] = ($item->$name ?? '—').' → '.($fields[$name] ?? '—');
+                    }
+                }
+            }
+            if ($changes) {
+                $request->validate(['reason' => ['required', 'string', 'max:1000']]);
+                ProHistory::record($item, 'Изменение закупки', $changes + ['Причина' => $request->input('reason')]);
             }
             $item->saveRevision($fields, $request->integer('revision'), $request->user()->login, $request->input('occurred_on'));
             if ($previous && $previous !== $item->photo) {
@@ -169,15 +230,18 @@ class DeviceInstanceController extends Controller
 
     public function issues(DeviceInstance $instance)
     {
+        $instance->load(['model', 'issues']);
+
         return view('pro.instances.issues', [
-            'instance' => $instance->load(['model', 'issues']),
+            'instance' => $instance,
+            'histories' => $instance->issues->isEmpty() ? collect() : ProHistory::grouped(new DeviceIssue, $instance->issues->modelKeys()),
             'today' => $this->today(),
         ]);
     }
 
     public function saveIssue(Request $request, DeviceInstance $instance, ?int $issue = null)
     {
-        $entry = $issue !== null ? $instance->issues()->findOrFail($issue) : $instance->issues()->make();
+        $request->validate(['blocking' => ['sometimes', 'boolean']]);
         $data = $request->validate([
             'stage' => ['required', Rule::in(array_keys(DeviceInstance::STAGES))],
             'kind' => ['required', 'string', 'max:100'],
@@ -186,8 +250,20 @@ class DeviceInstanceController extends Controller
             'status' => ['required', Rule::in(array_keys(DeviceIssue::STATES))],
             'solution' => ['required_if:status,resolved', 'nullable', 'string', 'max:5000'],
         ]);
-        $data['resolved_on'] = $data['status'] === 'resolved' ? ($entry->resolved_on ?? $this->today()) : null;
-        $entry->fill($data)->save();
+        DB::transaction(function () use ($instance, $issue, $request, $data) {
+            $instance = DeviceInstance::lockForUpdate()->findOrFail($instance->id);
+            $entry = $issue !== null ? $instance->issues()->lockForUpdate()->findOrFail($issue) : $instance->issues()->make();
+            if ($entry->exists && $entry->revision !== $request->integer('revision')) {
+                throw ValidationException::withMessages(['revision' => 'Проблема уже изменена. Откройте карточку заново.']);
+            }
+            if ($entry->exists && ! ProHistory::query($entry)->exists()) {
+                ProHistory::record($entry, 'Состояние до начала ведения истории', ['Статус' => DeviceIssue::STATES[$entry->status], 'Решение' => $entry->solution, 'Дата решения' => $entry->resolved_on]);
+            }
+            $data['resolved_on'] = $data['status'] === 'resolved' ? ($entry->resolved_on ?? $this->today()) : null;
+            $entry->revision = ($entry->revision ?? 0) + 1;
+            $entry->fill($data + ['blocking' => $request->boolean('blocking')])->save();
+            ProHistory::record($entry, DeviceIssue::STATES[$entry->status], ['Описание' => $entry->description, 'Решение' => $entry->solution, 'Блокировка' => $entry->blocking && ! $entry->resolved_on ? 'Да' : 'Нет']);
+        });
 
         return to_route('pro.instances.issues', $instance)->with('status', 'Проблема сохранена.');
     }

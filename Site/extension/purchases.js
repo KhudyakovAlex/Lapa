@@ -76,9 +76,8 @@ async function purchasePreview(shop, snapshot, windowId, targets, resolveCards) 
         // Не открываем все вкладки одновременно. Сохраняем исходный порядок заказов.
         let available = snapshot.rows;
         if (targets) {
-            const listed = new Map(available.map(item => [item.order, item]));
             const orders = new Set(targets.map(item => item.order_number));
-            available = [...orders].map(order => listed.get(order)).filter(Boolean);
+            available = available.filter(item => orders.has(item.order));
         }
         const queue = available.slice(0, 20);
         skipped = available.length - queue.length;
@@ -95,7 +94,7 @@ async function purchasePreview(shop, snapshot, windowId, targets, resolveCards) 
     if (!targets && shop !== 'aliexpress') await resolveCards?.(shop, pages.filter(Boolean), windowId);
     const rows = [];
     const ambiguous = new Set();
-    const seen = new Set();
+    const seen = new Map();
     for (const page of pages) {
         if (!page) {
             skipped++;
@@ -117,11 +116,12 @@ async function purchasePreview(shop, snapshot, windowId, targets, resolveCards) 
             repeats.set(signature, index + 1);
             const key = await lineKey(shop === 'wb' ? [shop, rid] : [shop, page.order, ...item, index]);
             if (wanted && !wanted.has(key)) continue;
+            const observation = JSON.stringify([row.status || page.status, row.quantity, rubles(row.price), rubles(row.amount), row.seller, row.title, row.uncertain]);
             if (seen.has(key)) {
-                if (shop === 'wb') ambiguous.add(key);
+                if (shop === 'wb' || seen.get(key) !== observation) ambiguous.add(key);
                 continue;
             }
-            seen.add(key);
+            seen.set(key, observation);
             const raw = row.status || page.status;
             // У Ozon после этапа бывает произвольная подпись. Передаём только название этапа.
             const status = shop === 'ozon' && row.status
@@ -149,6 +149,14 @@ async function purchasePreview(shop, snapshot, windowId, targets, resolveCards) 
             });
         }
     }
-    if (ambiguous.size) return { rows: rows.filter(row => !ambiguous.has(row.line_key)), skipped: skipped + ambiguous.size };
+    if (ambiguous.size) {
+        const safe = rows.filter(row => !ambiguous.has(row.line_key));
+        if (!targets && shop !== 'wb') {
+            for (const row of rows.filter(row => ambiguous.has(row.line_key))) {
+                safe.push({ ...row, uncertain: true, cardIssue: 'duplicate', status: null, quantity: null, amount: null, price: null });
+            }
+        }
+        return { rows: safe, skipped: skipped + ambiguous.size };
+    }
     return { rows, skipped };
 }

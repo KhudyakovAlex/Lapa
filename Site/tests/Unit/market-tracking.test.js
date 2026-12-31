@@ -16,7 +16,7 @@ test('Фоновый импорт повторно проверяет аккау
     };
     const popup = { dataset: { url: '/alerts' }, hidePopover() {}, replaceChildren() {} };
     const shell = { dataset: { user: '7' }, querySelector: key => key === '#market-alerts' ? popup : null };
-    const item = { line_key: 'known', product_id: '123', title: 'Лампа', status: 'В пути', amount: '300', quantity: 1 };
+    const item = { line_key: 'known', seller: 'Поставщик', product_id: '123', title: 'Лампа', status: 'В пути', amount: '300', quantity: 1 };
     let now = 0, attempt = 0;
     const context = {
         catalogIndex, suggestions, reviewRows, reconciliation, localStorage: storage,

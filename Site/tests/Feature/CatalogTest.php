@@ -194,6 +194,23 @@ class CatalogTest extends TestCase
             ->assertDontSee('Модель «Лампа 9»')->assertSee('Лампа 9');
     }
 
+    public function test_model_lists_read_protocols_once_per_request(): void
+    {
+        $category = CatalogCategory::create(['title' => 'Датчики']);
+        foreach (range(1, 10) as $number) {
+            $category->models()->create(['title' => "Датчик $number", 'protocol' => 'zigbee']);
+        }
+        $this->actingAs(User::where('login', 'admin')->sole());
+        $db = $category->getConnection();
+        foreach (['/pro/catalog/models', '/pro/instances/create', '/pro/catalog/dev/ozon'] as $url) {
+            $db->flushQueryLog();
+            $db->enableQueryLog();
+            $this->get($url, ['X-Pro-Panel' => '1'])->assertOk()->assertSee('Zigbee');
+            $db->disableQueryLog();
+            $this->assertCount(1, collect($db->getQueryLog())->filter(fn ($row) => str_contains($row['query'], 'device_protocols')), $url);
+        }
+    }
+
     public function test_last_offer_removes_unused_model_and_its_photos_but_keeps_category(): void
     {
         $category = CatalogCategory::create(['title' => 'Свет']);
@@ -275,11 +292,17 @@ class CatalogTest extends TestCase
         $offer = $model->offers()->firstOrFail();
         $this->assertSame(now('Europe/Moscow')->toDateString(), $offer->checked_on->toDateString());
         $this->assertSame(2500, $offer->sales_count);
+        $this->post($path, $input)->assertSessionHasErrors('url');
+        $this->assertSame(1, $model->offers()->count());
+        $stale = $offer->revision();
+        $offer->update(['price' => 250]);
+        $this->put("/pro/catalog/offers/{$offer->id}", ['revision' => $stale, 'price' => 100] + $input)->assertSessionHasErrors('revision');
+        $this->assertEquals(250, $offer->fresh()->price);
         $this->post($path, ['url' => 'https://example.org/2', 'rating' => 4.9, 'reviews_count' => 5]);
         $this->post($path, ['url' => 'https://example.org/3']);
         $this->get('/pro/catalog/models?model='.$model->id)->assertOk()
             ->assertSeeInOrder(['Макс. рейтинг', 'Всего отзывов', '4,9 ★', '1 255', '4,85 ★', 'Светик', '97,45%']);
-        $this->put("/pro/catalog/offers/{$offer->id}", ['reviews_count' => 0, 'rating' => null] + $input)
+        $this->put("/pro/catalog/offers/{$offer->id}", ['revision' => $offer->fresh()->revision(), 'reviews_count' => 0, 'rating' => null] + $input)
             ->assertSessionHasNoErrors();
         $this->assertSame(0, $offer->fresh()->reviews_count);
         $this->assertNull($offer->fresh()->rating);
@@ -499,6 +522,7 @@ class CatalogTest extends TestCase
 
         $offer = DeviceOffer::where('shop', 'ozon')->firstOrFail();
         $this->actingAs($admin)->put("/pro/catalog/offers/{$offer->id}", [
+            'revision' => $offer->revision(),
             'shop' => 'wb',
             'url' => 'https://wildberries.ru/catalog/1',
             'price' => '1500',

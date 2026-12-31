@@ -4,6 +4,7 @@
 
 @section('content')
     @php $canUpdate = auth()->user()->hasPermission('catalog', 'update'); @endphp
+    @php $shopLogos = []; @endphp
     @php $canViewInstances = auth()->user()->hasPanel('instances') && auth()->user()->hasPermission('instances', 'read'); @endphp
     <div class="models-layout">
         <div class="models-main">
@@ -55,7 +56,13 @@
                         @forelse ($models as $model)
                             <tr data-segment="{{ $model->segment }}" data-archive="{{ $model->archived_at ? 'archived' : 'active' }}" @if ($selectedModel && $selectedModel->id === $model->id) class="selected" @endif>
                                 <td>
-                                    @include('pro._photo_thumbnail', ['photoUrl' => $model->photos->isEmpty() ? null : asset($model->photos->first()->path)])
+                                    @if ($photo = $model->photos->first())
+                                        @php $photoUrl = asset($photo->path); @endphp
+                                        <span class="thumb-wrap">
+                                            <img class="model-thumb" src="{{ $photoUrl }}" alt="" loading="lazy" decoding="async">
+                                            <span class="thumb-pop"><img src="{{ $photoUrl }}" alt="" loading="lazy" decoding="async"></span>
+                                        </span>
+                                    @endif
                                 </td>
                                 <td>
                                     <a data-open-panel="model" href="{{ route('pro.catalog.models.index', ['category' => $selectedCategory, 'model' => $model->id]) }}">{{ $model->title }}</a>
@@ -91,7 +98,7 @@
                                     @foreach ($offersByShop as $shop => $offers)
                                         @php $offer = $offers->whereNotNull('price')->sortBy('price', SORT_NUMERIC)->first() ?? $offers->first(); @endphp
                                         <a href="{{ $offer->url }}" target="_blank" rel="noopener noreferrer">
-                                            @include('pro.catalog._shop_logo')
+                                            {!! $shopLogos[$shop] ??= view('pro.catalog._shop_logo', compact('shop'))->render() !!}
                                         </a>
                                     @endforeach
                                     <span class="offer-count">{{ $model->offers->count() }}</span>
@@ -104,13 +111,8 @@
                                     @if ($canUpdate)
                                         <form class="inline-form model-move" method="post" action="{{ route('pro.catalog.models.move', $model) }}">
                                             @csrf
-                                            <input type="hidden" name="direction" value="up">
-                                            <button class="btn service-action" type="submit" title="Выше" aria-label="Переместить модель выше" @disabled(! $model->canMoveUp)><i data-lucide="arrow-up"></i></button>
-                                        </form>
-                                        <form class="inline-form model-move" method="post" action="{{ route('pro.catalog.models.move', $model) }}">
-                                            @csrf
-                                            <input type="hidden" name="direction" value="down">
-                                            <button class="btn service-action" type="submit" title="Ниже" aria-label="Переместить модель ниже" @disabled(! $model->canMoveDown)><i data-lucide="arrow-down"></i></button>
+                                            <button class="btn service-action" name="direction" value="up" type="submit" title="Выше" aria-label="Переместить модель выше" @disabled(! $model->canMoveUp)><i data-lucide="arrow-up"></i></button>
+                                            <button class="btn service-action" name="direction" value="down" type="submit" title="Ниже" aria-label="Переместить модель ниже" @disabled(! $model->canMoveDown)><i data-lucide="arrow-down"></i></button>
                                         </form>
                                         <a data-open-panel="model" class="btn service-action" href="{{ route('pro.catalog.models.index', ['category' => $selectedCategory, 'model' => $model->id]) }}"
                                             title="Изменить" aria-label="Изменить модель «{{ $model->title }}»"><i data-lucide="pencil"></i></a>

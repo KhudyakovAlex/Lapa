@@ -12,10 +12,14 @@ class PurchaseRules
     public static function forAccount(int $user, int $account, string $shop, ?Collection $offers = null): Collection
     {
         $items = MarketplacePurchase::where('user_id', $user)->where('marketplace_account_id', $account)
-            ->whereNotNull('product_id')->orderBy('id')->get();
-        $catalog = ($offers ?? DeviceOffer::get(['shop', 'url', 'device_model_id']))
-            ->filter(fn ($offer) => $offer->marketplace() === $shop)
-            ->groupBy(fn ($offer) => self::offerKey($shop, $offer->url));
+            ->whereNotNull('product_id')->orderBy('id')
+            ->get(['id', 'product_id', 'variant', 'seller', 'title', 'device_model_id', 'units_per_pack', 'trust_repeats']);
+        if ($items->isEmpty()) {
+            return collect();
+        }
+        $offers ??= DeviceOffer::get(['shop', 'url', 'device_model_id'])
+            ->filter(fn ($offer) => $offer->marketplace() === $shop);
+        $catalog = $offers->groupBy(fn ($offer) => self::offerKey($shop, $offer->url));
 
         return $items->groupBy(fn ($item) => self::key($item))->map(function ($group) use ($catalog, $shop) {
             $confirmed = $group->whereNotNull('units_per_pack');
@@ -27,7 +31,7 @@ class PurchaseRules
             $conflict = $group->pluck('device_model_id')->unique()->count() > 1
                 || $confirmed->pluck('units_per_pack')->unique()->count() > 1
                 || $models->diff([$source->device_model_id])->isNotEmpty();
-            $eligible = ! $conflict && $models->count() === 1 && ($shop !== 'aliexpress' || $source->variant);
+            $eligible = filled($source->seller) && ! $conflict && $models->count() === 1 && ($shop !== 'aliexpress' || $source->variant);
 
             return [
                 'product_id' => $source->product_id, 'variant' => $source->variant, 'seller' => $source->seller,

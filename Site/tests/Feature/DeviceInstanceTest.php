@@ -15,6 +15,7 @@ use Database\Seeders\AccessSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class DeviceInstanceTest extends TestCase
@@ -36,7 +37,7 @@ class DeviceInstanceTest extends TestCase
 
     private function batch(): array
     {
-        return ['quantity' => 3, 'device_model_id' => $this->model->id, 'status' => 'ordered',
+        return ['batch_token' => (string) Str::uuid(), 'quantity' => 3, 'device_model_id' => $this->model->id, 'status' => 'ordered',
             'occurred_on' => '2025-01-01', 'unit_cost' => '121,55', 'purchase_order' => 'ABC-123'];
     }
 
@@ -239,8 +240,13 @@ class DeviceInstanceTest extends TestCase
         $input['status'] = 'resolved';
         $this->put($path.'/'.$issue->id, $input)->assertSessionHasErrors('solution');
         $input['solution'] = 'Сброс';
+        $input['revision'] = 1;
         $this->put("/pro/instances/$b->id/issues/$issue->id", $input)->assertNotFound();
         $this->put($path.'/'.$issue->id, $input)->assertSessionHasNoErrors();
         $this->assertNotNull($issue->refresh()->resolved_on);
+        $this->put($path.'/'.$issue->id, ['revision' => 2, 'status' => 'open', 'solution' => null, 'blocking' => 1] + $input)->assertSessionHasNoErrors();
+        $this->get($path)->assertOk()->assertSee('Сброс');
+        $this->assertTrue($a->blockingIssues()->exists());
+        $this->put($path.'/'.$issue->id, $input)->assertSessionHasErrors('revision');
     }
 }

@@ -21,12 +21,21 @@ class Hub extends Model
 
     protected $attributes = ['status' => 'assembly'];
 
+    protected $casts = ['inspection' => 'array'];
+
+    public function syncParts(): void
+    {
+        foreach ($this->parts()->lockForUpdate()->get() as $part) {
+            $part->moveWithHub($this);
+        }
+    }
+
     protected $fillable = ['title', 'serial', 'hub_model_id', 'firmware_version_id', 'warehouse_id', 'notes', 'status'];
 
     protected static function booted(): void
     {
         static::saving(function (self $hub) {
-            if (in_array($hub->status, self::STORAGE_STATUSES, true) && ! $hub->warehouse_id) {
+            if (in_array($hub->status, self::STORAGE_STATUSES, true) && ! $hub->warehouse_id && ! $hub->destination_id) {
                 throw ValidationException::withMessages(['warehouse_id' => 'Для хаба в сборке или готового хаба выберите склад.']);
             }
         });
@@ -54,10 +63,15 @@ class Hub extends Model
         if (! $slots || $slots->isEmpty()) {
             throw ValidationException::withMessages(['status' => 'Сначала выберите модель хаба с заданным составом.']);
         }
-        $parts = $this->parts()->get()->keyBy('pivot.hub_model_slot_id');
+        $parts = $this->parts()->lockForUpdate()->get()->keyBy('pivot.hub_model_slot_id');
         foreach ($slots as $slot) {
             if ($parts->get($slot->id)?->device_model_id !== $slot->device_model_id) {
                 throw ValidationException::withMessages(['status' => 'Установите все комплектующие по позициям модели хаба.']);
+            }
+        }
+        foreach ($parts as $part) {
+            if ($part->blockingIssues()->lockForUpdate()->exists()) {
+                throw ValidationException::withMessages(['status' => 'В хабе есть деталь с блокирующей проблемой.']);
             }
         }
         if (! $this->firmware_version_id) {

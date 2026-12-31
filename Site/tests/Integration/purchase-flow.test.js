@@ -26,7 +26,7 @@ const cases = {
 };
 
 for (const shop of Object.keys(cases)) test(shop + ' — заказ, повтор, отправка, частичная приёмка и отмена', { timeout: 120000 }, async t => {
-    const { owner, other, today, calls, send } = await laravel(t);
+    const { owner, other, warehouse, today, calls, send } = await laravel(t);
     const [ordered, shipped, ready, cancelled] = cases[shop];
     const { run, page } = marketBrowser(shop, ordered);
     async function connect(user) {
@@ -86,7 +86,12 @@ for (const shop of Object.keys(cases)) test(shop + ' — заказ, повто�
     assert.equal(await sync(pending), 0);
     const rule = pending.catalog.rules[0];
     assert.equal(rule.trusted, false);
-    await send(owner, rule.manage, { enabled: 1, source: rule.source }, 302);
+    if (shop === 'wb') {
+        assert.equal(rule.eligible, false);
+        assert.equal(pending.rows[0].seller, null);
+    } else {
+        await send(owner, rule.manage, { enabled: 1, source: rule.source }, 302);
+    }
 
     // Без количества или при смене варианта не должно быть автосоздания.
     if (shop === 'aliexpress') page.variant = '999';
@@ -102,8 +107,20 @@ for (const shop of Object.keys(cases)) test(shop + ' — заказ, повто�
     assert.equal(calls.filter(call => call.path.endsWith('/reconcile')).length, 0);
 
     const next = await preview(owner, a);
-    assert.equal(await sync(next), 1);
-    const repeat = calls.at(-1).body;
+    let repeat;
+    if (shop === 'wb') {
+        // При отсутствии продавца владелец подтверждает партию вручную, даже с чеком.
+        assert.equal(await sync(next), 0);
+        next.rows[0].selected = true;
+        const rows = selectedRows(next.rows);
+        const result = await send(owner, a.path + '/purchases', { connection_key: a.key, rows });
+        const path = base + '/purchases/' + result.history.match(/data-observed="(\d+)"/)[1];
+        await send(owner, path + '/units', { ...batch, amount: '300.02' }, 302);
+        repeat = { connection_key: a.key, rows: rows.map(({ device_model_id, ...row }) => row) };
+    } else {
+        assert.equal(await sync(next), 1);
+        repeat = calls.at(-1).body;
+    }
     assert.equal(repeat.rows.length, 1);
     assert.equal(repeat.rows[0].quantity, 2);
     const again = await send(owner, a.path + '/reconcile', repeat);
@@ -156,7 +173,7 @@ for (const shop of Object.keys(cases)) test(shop + ' — заказ, повто�
     }
     assert.deepEqual(await stages(), Array(4).fill('incoming'));
     const revisions = selected => Object.fromEntries(selected.map(box => [box.id, box.revision]));
-    const receive = { units: revisions(units.filter(box => box.checked)), status: 'stored', location: 'Полка 1', occurred_on: today };
+    const receive = { units: revisions(units.filter(box => box.checked)), status: 'stored', warehouse_id: warehouse, location: 'Полка 1', occurred_on: today };
     await send(other, card + '/movement', receive, 404);
     await send(owner, card + '/movement', receive, 302);
     await send(owner, card + '/movement', receive, 422);

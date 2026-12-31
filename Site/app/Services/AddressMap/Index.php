@@ -16,6 +16,8 @@ class Index
             config(['database.connections.address_map' => array_replace(config('database.connections.mysql'), [
                 'url' => null,
                 'database' => config('address-map.database'),
+                'prefix' => config('address-map.prefix'),
+                'prefix_indexes' => false,
             ])]);
         }
 

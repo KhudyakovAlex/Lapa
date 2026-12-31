@@ -23,7 +23,7 @@
                 @foreach ($hubs as $hub)
                     <tr>
                         <td><a data-open-panel="hub" href="{{ route('pro.hubs.show', $hub) }}">{{ $hub->title }}</a></td>
-                        <td><span class="badge">{{ $hub::STATUSES[$hub->status] }}</span></td>
+                        <td><span class="badge">{{ $hub->destination_id ? 'В пути между складами' : $hub::STATUSES[$hub->status] }}</span></td>
                         <td>{{ $hub->serial ?? '—' }}</td>
                         <td>{{ $hub->hubModel?->title ?? '—' }}</td>
                         <td>{{ $hub->firmwareVersion?->title ?? '—' }}</td>

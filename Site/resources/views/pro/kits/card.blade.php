@@ -26,6 +26,9 @@
                     </select>
                 </label>
             @endif
+            @if ($kit->exists && $canEdit)
+                <label class="field">Причина замены хаба<input name="reason" maxlength="500"></label>
+            @endif
             <label class="field">Комментарий
                 <textarea name="notes" rows="3" maxlength="5000">{{ old('notes', $kit->notes) }}</textarea>
             </label>
@@ -69,6 +72,7 @@
                                     <form class="inline-form" method="post" action="{{ route('pro.kits.instances.destroy', [$kit, $instance]) }}">
                                         @csrf
                                         @method('delete')
+                                        <input name="reason" placeholder="Причина исключения" maxlength="500" required>
                                         <button class="btn service-action" title="Исключить из комплекта" aria-label="Исключить {{ $number }} из комплекта"><i data-lucide="x"></i></button>
                                     </form>
                                 </td>
@@ -97,4 +101,5 @@
     @elseif ($hubs->isEmpty())
         <p class="hint">Для создания комплекта сначала добавьте хаб.</p>
     @endif
+    @include('pro._history',['record'=>$kit])
 @endsection

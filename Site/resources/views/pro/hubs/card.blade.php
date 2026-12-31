@@ -43,7 +43,7 @@
             @endif
             @include('pro.warehouses._select', ['warehouseId' => $hub->warehouse_id, 'required' => in_array($hub->status, $hub::STORAGE_STATUSES, true)])
             @if ($canEdit && isset($warehouses) && $hub->relationLoaded('parts') && $hub->parts->isNotEmpty())
-                <p class="hint">При смене склада установленные детали переместятся вместе с хабом.</p>
+                <p class="hint">Детали закреплены за хабом до снятия. Для смены склада используйте отправку и приёмку.</p>
             @endif
             <label class="field">Комментарий
                 <textarea name="notes" rows="3" maxlength="5000">{{ old('notes', $hub->notes) }}</textarea>
@@ -115,4 +115,8 @@
             <p class="hint">У хаба пока нет комплектов.</p>
         @endforelse
     @endisset
+    @if ($hub->exists)
+        @include('pro.warehouses._transfer',['item'=>$hub,'stages'=>$hub::STORAGE_STATUSES,'url'=>route('pro.hubs.update',$hub)])
+        @include('pro._history',['record'=>$hub])
+    @endif
 @endsection

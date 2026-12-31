@@ -97,6 +97,7 @@ const activeStatuses = new Set(['Оформлен', 'Собран', 'Ожида�
     'Прошёл таможню', 'Готов к выдаче', 'Ждёт вас', 'Можно забирать', 'Ожидает в месте вручения']);
 
 export const diagnosticLabels = {
+    seller: 'Продавец неизвестен, нужна ручная сверка',
     ready: 'Автосоздание', permission: 'Нужно разрешение', imported: 'В учёте', ignored: 'Исключено',
     duplicate: 'Неоднозначный ключ строки', article: 'Артикул не прочитан', photo: 'Артикул только по фото',
     variant: 'Вариант не прочитан', conflict: 'Конфликт данных о товаре', catalog: 'Нет однозначной модели',
@@ -107,6 +108,7 @@ export const diagnosticLabels = {
 };
 
 export const cardIssues = {
+    duplicate: 'Площадка вернула разные данные одной позиции. Сверьте вручную',
     loading: 'Заказ не загрузился', changed: 'Строка или вкладка изменилась',
     ambiguous: 'Несколько названий в позиции', control: 'Нет отдельного названия или фото для перехода',
     missing: 'Карточка не показала артикул', title: 'Отличается название в карточке',
@@ -141,6 +143,7 @@ function repeatBlock(row) {
     if (row.shop === 'aliexpress' && !row.variant) return 'variant';
     if (!row.match) return 'catalog';
     if (!rule) return 'history';
+    if (!row.seller?.trim()) return 'seller';
     if (!rule.eligible || row.match !== rule.device_model_id) return 'conflict';
     if (rule.title !== row.title) return 'title';
     if (!activeStatuses.has(row.status)) return 'status';

@@ -270,16 +270,31 @@ function render(id, content, url, activate = true) {
 
 function bindOrder(form) {
     if (!form) return;
-    const { required_type: type, employee_id: employee, status } = form.elements;
+    const { customer_path: path, employee_id: employee, kind, status } = form.elements;
+    const works = form.querySelector('[data-works]');
+    const defaults = JSON.parse(works.dataset.defaults);
+    const boxes = [...works.querySelectorAll('input')];
     function update() {
-        const minimum = Number(type.selectedOptions[0]?.dataset.level || 0);
+        const selected = boxes.filter(box => box.checked);
+        const highest = selected.sort((a,b) => b.dataset.level - a.dataset.level)[0];
+        form.querySelector('[data-minimum]').textContent = highest?.dataset.worker || 'Выберите работы';
         for (const option of employee.options) {
-            option.disabled = Number(option.dataset.level) < minimum;
+            option.disabled = Number(option.dataset.level) < Number(highest?.dataset.level || 0);
             if (option.disabled && option.selected) employee.value = '';
         }
         employee.required = ['in_progress', 'completed'].includes(status.value);
+        form.querySelector('[data-delivery]').hidden = !selected.some(box => box.value !== 'delivery');
+        const kit = form.querySelector('[data-physical-kit]');
+        if (kit) {
+            kit.hidden = kind.value !== 'kit';
+            form.querySelector('[data-handover]').hidden = kit.hidden || status.value !== 'completed';
+        }
     }
-    type.onchange = status.onchange = update;
+    path.onchange = () => {
+        for (const box of boxes) box.checked = defaults[path.value]?.includes(box.value) || false;
+        update();
+    };
+    works.onchange = kind.onchange = status.onchange = update;
     update();
 }
 
@@ -489,15 +504,16 @@ async function navigate(main, url, source, submitted = false) {
     if (!submitted || invalid) return;
     const related = {
         employee: ['employees', 'map', 'orders', 'order'], users: ['employees', 'employee', 'order'],
-        order: ['orders', 'map'],
+        order: ['orders', 'map', 'hub', 'hubs', 'kit', 'instance', 'instances', 'warehouse'],
+        issues: ['hub', 'kit', 'instance'],
         warehouse: ['warehouses', 'map', 'hub', 'hubs', 'instances', 'instance', 'marketplaces'],
         hub: ['hubs', 'kits', 'kit', 'instance', 'instances', 'warehouse'], instance: ['hub', 'warehouse'], marketplaces: ['hub', 'warehouse'],
-        kit: ['kits', 'hub'], protocols: ['models', 'model'],
+        kit: ['kits', 'hub', 'order', 'instance'], protocols: ['models', 'model'],
         'marketplace-directory': ['models', 'model', 'offers', 'marketplaces'],
         'hub-model': ['hub-models', 'hubs', 'hub'], 'firmware-versions': ['hubs', 'hub'],
         models: ['hub-model', 'hub'],
     }[id] || [];
-    if (['hub', 'instance', 'marketplaces'].includes(id) && panels.get('models')?.querySelector('[data-part-counts]')) {
+    if (['hub', 'instance', 'marketplaces', 'issues', 'order'].includes(id) && panels.get('models')?.querySelector('[data-part-counts]')) {
         related.push('models');
     }
     await Promise.all(related.filter(other => panels.get(other)?.dataset.url)
@@ -640,7 +656,7 @@ shell.addEventListener('submit', event => {
     const id = pane.dataset.panel;
     if (form.querySelector('[data-hub-status]')?.value === 'retired'
         && !confirm('Списать хаб? Вернуть его в работу после списания нельзя.')) return;
-    const body = new FormData(form);
+    const body = new FormData(form, event.submitter);
     const affected = ['models', 'model', 'offers'].includes(id) ? ['model', 'offers'] : [id];
     const editing = form.id === 'model-save' || form.id.startsWith('offer-') ||
         (!form.classList.contains('inline-form') && body.get('_method') !== 'delete');

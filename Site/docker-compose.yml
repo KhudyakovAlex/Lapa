@@ -8,6 +8,10 @@ services:
     command: ["php-fpm", "-R"]
     volumes:
       - .:/var/www/html
+      # Частые обращения к файлам библиотек не должны пересекать границу Windows и Docker.
+      - php-vendor:/var/www/html/vendor
+    tmpfs:
+      - /var/www/html/storage/framework/views
     depends_on:
       mysql:
         condition: service_healthy
@@ -41,3 +45,4 @@ services:
 
 volumes:
   mysql-data:
+  php-vendor:

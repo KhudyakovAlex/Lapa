@@ -33,18 +33,49 @@ class OfferWriter
                 $model->archived_at = null;
                 $model->save();
             }
-            if ($skipDuplicate) {
-                $sku = self::ozonSku($data['url']);
-                $existing = $model->offers()->get()->first(fn (DeviceOffer $offer) => $offer->url === $data['url'] || ($sku && self::ozonSku($offer->url) === $sku));
-                if ($existing) {
+            if ($existing = self::duplicate($model, $data)) {
+                if ($skipDuplicate) {
                     return $existing;
                 }
+                throw ValidationException::withMessages(['url' => 'Предложение №'.$existing->id.' уже есть. Откройте его и обновите условия.']);
             }
 
             $data['sort_order'] = (int) $model->offers()->max('sort_order') + 1;
 
             return $model->offers()->create($data);
         });
+    }
+
+    public static function duplicate(DeviceModel $model, array $data, ?int $except = null): ?DeviceOffer
+    {
+        $key = self::identity($data['url']);
+        $seller = mb_strtolower(trim($data['seller'] ?? ''));
+
+        return $model->offers()->when($except, fn ($query) => $query->whereKeyNot($except))->lockForUpdate()->get()
+            ->first(function ($offer) use ($key, $seller) {
+                $known = mb_strtolower(trim($offer->seller ?? ''));
+
+                return self::identity($offer->url) === $key && (! $known || ! $seller || $seller === $known);
+            });
+    }
+
+    private static function identity(string $url): string
+    {
+        if ($sku = self::ozonSku($url)) {
+            return 'ozon:'.$sku;
+        }
+        $host = preg_replace('/^(www|m)\./', '', strtolower((string) parse_url($url, PHP_URL_HOST)));
+        $path = rtrim((string) parse_url($url, PHP_URL_PATH), '/');
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+        if (in_array($host, ['aliexpress.ru', 'aliexpress.com'], true) && preg_match('~/item/(?:\d+_)?(\d+)\.html$~', $path, $m)) {
+            return 'ali:'.$m[1].':'.json_encode($query['sku_id'] ?? null);
+        }
+        if (in_array($host, ['wildberries.ru', 'wb.ru'], true) && preg_match('~/catalog/(\d+)/detail\.aspx$~', $path, $m)) {
+            return 'wb:'.$m[1].':'.json_encode($query['size'] ?? null);
+        }
+        ksort($query);
+
+        return $host.$path.'?'.http_build_query($query);
     }
 
     public static function remove(DeviceOffer $offer): ?int

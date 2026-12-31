@@ -28,6 +28,14 @@ class DeviceOffer extends Model
         ];
     }
 
+    public function revision(): string
+    {
+        $fields = $this->getRawOriginal();
+        ksort($fields);
+
+        return hash('sha256', json_encode($fields, JSON_THROW_ON_ERROR));
+    }
+
     public function model(): BelongsTo
     {
         return $this->belongsTo(DeviceModel::class, 'device_model_id');

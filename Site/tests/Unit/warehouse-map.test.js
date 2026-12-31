@@ -216,3 +216,25 @@ test('Три фильтра сотрудников работают незави
     map.replaceObjects(pane);
     assert.deepEqual(visible(), ['engineer', 'engineer']);
 });
+
+test('Архив заказов включается отдельно от активных выездов', () => {
+    const active = { value: 'order', checked: true };
+    const history = { value: 'order-history', checked: false };
+    const links = [active, history].map((layer, i) => ({
+        dataset: { pinType: layer.value, orderId: String(i), lon: '39', lat: '57' },
+    }));
+    const pane = {
+        querySelectorAll: key => key === '[data-order-layer]' ? [active, history] : [],
+        querySelector: () => ({ content: { querySelectorAll: () => links } }),
+    };
+    const map = objectMap(pane, {}, (_, options) => ({
+        ...options, setPins(pins) { this.pins = pins; }, flyTo() {},
+    }), {});
+    assert.deepEqual(map.pins.map(pin => pin.element), [links[0]]);
+    map.focusObject('order', '1');
+    assert.equal(history.checked, true);
+    assert.equal(map.pins.length, 2);
+    history.checked = false;
+    history.onchange();
+    assert.equal(map.pins.length, 1);
+});

@@ -31,7 +31,7 @@
         <div class="field">
             <label for="protocol">Протокол</label>
             <select id="protocol" name="protocol">
-                @foreach (\App\Models\DeviceProtocol::orderByRaw("case when code = 'none' then 0 else 1 end")->orderBy('title')->get() as $protocol)
+                @foreach ($protocols as $protocol)
                     <option value="{{ $protocol->code }}" @selected(old('protocol', $model->protocol ?? 'none') === $protocol->code)>{{ $protocol->title }}</option>
                 @endforeach
             </select>

@@ -14,6 +14,7 @@
 /.zed
 /auth.json
 /node_modules
+__pycache__/
 /public/build
 /extension/build
 /public/fonts-manifest.dev.json

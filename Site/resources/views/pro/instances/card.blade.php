@@ -53,6 +53,7 @@
                     @method('put')
                     <input type="hidden" name="revision" value="{{ old('revision', $instance->revision) }}">
                 @else
+                    <input type="hidden" name="batch_token" value="{{ old('batch_token', \Illuminate\Support\Str::uuid()) }}">
                     <label class="field">Модель
                         <select name="device_model_id" required>
                             <option value="">Выберите модель</option>
@@ -88,11 +89,14 @@
                     @foreach (['location' => 'Местонахождение', 'tracking' => 'Трек-номер', 'supplier' => 'Поставщик', 'purchase_order' => 'Заказ поставщика', 'unit_cost' => 'Закупка за штуку, ₽', 'serial' => 'Серийный номер', 'ieee' => 'Zigbee IEEE · 16 знаков'] as $name => $title)
                         <label class="field">{{ $title }}
                             <input name="{{ $name }}" type="text" maxlength="255" value="{{ old($name, $instance->$name) }}"
-                                   @readonly($instance->marketplace_purchase_id && in_array($name, ['supplier', 'purchase_order', 'unit_cost']))>
+                                   @readonly(($instance->marketplace_purchase_id && in_array($name, ['supplier', 'purchase_order', 'unit_cost'])) || ($instance->status==='mounted' && in_array($name,['location','tracking'])))>
                         </label>
                     @endforeach
                 </div>
                 @if ($canEdit)
+                    @if ($editing && !$instance->marketplace_purchase_id)
+                        <label class="field">Причина изменения цены, поставщика или заказа<input name="reason" maxlength="1000" value="{{ old('reason') }}"></label>
+                    @endif
                     <label class="field">Фото экземпляра · JPG, PNG или WebP до 4 МБ
                         <input name="photo" type="file" accept="image/jpeg,image/png,image/webp">
                     </label>
@@ -121,4 +125,18 @@
             @endforeach
         @endif
     </div>
+    @if ($editing)
+        @include('pro.warehouses._transfer',['item'=>$instance,'stages'=>$instance::STORAGE_STAGES,'url'=>route('pro.instances.update',$instance)])
+        @if ($canEdit && isset($warehouses) && $instance->status==='retired')
+            <form method="post" action="{{ route('pro.instances.update',$instance) }}">
+                @csrf @method('put')
+                <input type="hidden" name="restore" value="1">
+                <input type="hidden" name="revision" value="{{ $instance->revision }}">
+                @include('pro.warehouses._select',['required'=>true])
+                <label class="field">Причина ошибочного списания<input name="reason" required maxlength="1000"></label>
+                <button class="btn">Исправить списание</button>
+            </form>
+        @endif
+        @include('pro._history',['record'=>$instance])
+    @endif
 @endsection

@@ -11,6 +11,7 @@ use App\Models\Warehouse;
 use Database\Seeders\AccessSeeder;
 use Database\Seeders\HubPartSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class WarehouseTest extends TestCase
@@ -30,7 +31,7 @@ class WarehouseTest extends TestCase
     {
         $warehouse = Warehouse::create($this->fields);
         $model = CatalogCategory::create(['title' => 'Свет'])->models()->create(['title' => 'Лампа']);
-        $batch = ['device_model_id' => $model->id, 'quantity' => 2, 'status' => 'stored',
+        $batch = ['batch_token' => (string) Str::uuid(), 'device_model_id' => $model->id, 'quantity' => 2, 'status' => 'stored',
             'occurred_on' => '2025-01-03', 'location' => 'Полка 1'];
         $this->post('/pro/instances', $batch)->assertSessionHasErrors('warehouse_id');
         $this->assertDatabaseCount('device_instances', 0);
@@ -128,7 +129,7 @@ class WarehouseTest extends TestCase
         $lamp = CatalogCategory::create(['title' => 'Свет'])->models()->create(['title' => 'Лампа']);
         $batch = ['warehouse_id' => $a->id, 'status' => 'stored', 'occurred_on' => '2025-01-03', 'quantity' => 1];
         foreach ([$board, $lamp] as $part) {
-            $this->post('/pro/instances', ['device_model_id' => $part->id] + $batch)->assertSessionHasNoErrors();
+            $this->post('/pro/instances', ['batch_token' => (string) Str::uuid(), 'device_model_id' => $part->id] + $batch)->assertSessionHasNoErrors();
         }
         $local = $board->instances()->sole();
         $remote = $board->instances()->create(['warehouse_id' => $b->id, 'status' => 'stored']);
@@ -141,14 +142,17 @@ class WarehouseTest extends TestCase
         $this->post($path.'/parts', ['hub_model_slot_id' => $slot->id, 'device_instance_id' => $local->id])->assertSessionHasNoErrors();
         $this->get('/pro/warehouses/'.$a->id)->assertOk()->assertSee('Хабы (1)')->assertSee('Устройства (1)')
             ->assertSee('Комплектующие хабов (1)')->assertSee('В хабе')->assertSee('Лампа');
-        $this->put('/pro/instances/'.$local->id, ['revision' => 1, 'warehouse_id' => $b->id] + $batch)
+        $this->put('/pro/instances/'.$local->id, ['revision' => $local->refresh()->revision, 'status' => 'mounted', 'warehouse_id' => $b->id] + $batch)
             ->assertSessionHasErrors('warehouse_id');
-        $this->put($path, ['title' => 'Хаб склада', 'warehouse_id' => $b->id])->assertSessionHasNoErrors();
+        $this->put($path, ['title' => 'Хаб склада', 'warehouse_id' => $b->id])->assertSessionHasErrors('warehouse_id');
+        $this->put($path, ['movement' => 'send', 'origin_id' => $a->id, 'destination_id' => $b->id])->assertSessionHasNoErrors();
+        $this->assertNull($local->refresh()->warehouse_id);
+        $this->put($path, ['movement' => 'receive', 'destination_id' => $b->id])->assertSessionHasNoErrors();
         $this->assertSame($b->id, $local->refresh()->warehouse_id);
-        $this->assertSame([$b->id, $a->id], $local->events()->pluck('warehouse_id')->all());
+        $this->assertSame([$b->id, null, $a->id, $a->id], $local->events()->pluck('warehouse_id')->all());
         $this->get('/pro/instances')->assertOk()->assertSee('data-warehouse-filter', false)->assertSee('Другой');
         $this->get('/pro/instances/'.$local->id)->assertOk()->assertSee('Другой')->assertSee('Основной');
-        $this->delete($path.'/parts/'.$local->id)->assertSessionHasNoErrors();
+        $this->delete($path.'/parts/'.$local->id, ['reason' => 'Замена'])->assertSessionHasNoErrors();
         $this->assertSame($b->id, $local->refresh()->warehouse_id);
         $this->assertSame($a->id, $lamp->instances()->sole()->warehouse_id);
     }

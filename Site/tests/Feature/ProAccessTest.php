@@ -2,11 +2,12 @@
 
 namespace Tests\Feature;
 
-use App\Models\ResourceType;
+use App\Models\Action;
 use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\AccessSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class ProAccessTest extends TestCase
@@ -24,6 +25,24 @@ class ProAccessTest extends TestCase
         $this->get('/pro')->assertRedirect('/pro/login');
         $this->get('/pro/login')->assertOk()->assertSee('noindex, nofollow', false);
         $this->get('/pro/login')->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+
+    public function test_workspace_batches_permissions_and_reloads_them_after_revocation(): void
+    {
+        $user = User::factory()->create(['login' => 'operator', 'status' => 'active']);
+        $user->roles()->attach(Role::where('is_system', true)->sole());
+        $this->actingAs($user);
+        DB::enableQueryLog();
+        $this->get('/pro')->assertOk()->assertSee('data-key="models"', false);
+        $queries = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+        foreach (['role_permissions', 'resources'] as $table) {
+            $this->assertCount(1, $queries->filter(fn ($sql) => str_contains($sql, $table)));
+        }
+
+        $user->roles()->detach();
+        $this->get('/pro')->assertOk()->assertDontSee('data-key="models"', false);
+        $this->get('/pro/catalog/models')->assertForbidden();
     }
 
     public function test_admin_can_login_and_manage_users_and_roles(): void
@@ -57,7 +76,7 @@ class ProAccessTest extends TestCase
 
         $this->post('/pro/roles', ['title' => 'Менеджер'])->assertRedirect();
         $role = Role::where('title', 'Менеджер')->firstOrFail();
-        $actionId = \App\Models\Action::whereHas('type', fn ($q) => $q->where('name', 'users'))
+        $actionId = Action::whereHas('type', fn ($q) => $q->where('name', 'users'))
             ->where('name', 'read')->value('id');
         $usersPanelId = \App\Models\Resource::where('object_key', 'users')->value('id');
         $this->put('/pro/roles/'.$role->id, [

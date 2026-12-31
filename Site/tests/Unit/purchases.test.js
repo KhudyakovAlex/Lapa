@@ -199,3 +199,15 @@ test('В запросе только выбранные новые строки 
     assert.equal(rows[0].device_model_id, 4);
     assert.equal(rows[0].extra, undefined);
 });
+
+test('Расхождения по одной строке Ozon и AliExpress требуют ручного решения', async () => {
+    for (const shop of ['ozon', 'aliexpress']) {
+        const pages = ['10', '20'].map(amount => ({ order: '123', rows: [{ id: '1', title: 'Товар', amount, quantity: 1 }] }));
+        const preview = runInNewContext(source + '\norderDetails = async () => pages.shift(); purchasePreview',
+            { crypto, TextEncoder, pages });
+        const result = await preview(shop, { list: true, rows: [{ order: '123' }, { order: '123' }] });
+        assert.equal(result.rows[0].uncertain, true);
+        assert.equal(result.rows[0].amount, null);
+        assert.equal(result.skipped, 1);
+    }
+});

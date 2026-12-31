@@ -71,6 +71,7 @@ export function bindInstances(pane, previous) {
     }));
     const rows = [...stock.querySelectorAll('tr[data-unit]')];
     const boxes = rows.map(row => row.querySelector('[data-print-number]'));
+    const searchText = rows.map(row => (row.textContent + ' ' + row.dataset.extra).toLowerCase());
     if (previous) {
         search.value = previous.querySelector('[data-search]').value;
         model.value = previous.querySelector('[data-model-filter]').value;
@@ -80,19 +81,20 @@ export function bindInstances(pane, previous) {
         problems.checked = previous.querySelector('[data-open-only]').checked;
     }
     function selected() {
-        return boxes.filter(box => box.checked && !box.closest('tr').hidden);
+        return boxes.filter((box, i) => box.checked && !rows[i].hidden);
     }
     function apply() {
         const query = search.value.toLowerCase().trim();
         let count = 0;
-        for (const row of rows) {
-            row.hidden = (model.value && row.dataset.kind !== model.value)
+        for (const [i, row] of rows.entries()) {
+            const hidden = (model.value && row.dataset.kind !== model.value)
                 || (purpose.value && row.dataset.purpose !== purpose.value)
                 || (warehouse?.value && row.dataset.warehouse !== warehouse.value)
                 || (stage.value && row.dataset.stage !== stage.value)
                 || (problems.checked && !Number(row.dataset.problems))
-                || !(row.textContent + ' ' + row.dataset.extra).toLowerCase().includes(query);
-            if (!row.hidden) count++;
+                || !searchText[i].includes(query);
+            if (row.hidden !== hidden) row.hidden = hidden;
+            if (!hidden) count++;
         }
         const add = stock.querySelector('[data-new-instance]');
         if (add) {

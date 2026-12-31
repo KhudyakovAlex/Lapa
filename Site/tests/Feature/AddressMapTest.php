@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
 use App\Services\AddressMap\Import;
 use App\Services\AddressMap\Index;
 use App\Services\AddressMap\Release;
@@ -12,7 +13,7 @@ class AddressMapTest extends TestCase
 {
     public function test_text_search_and_reverse_lookup_use_the_same_release(): void
     {
-        config(['address-map.connection' => 'sqlite']);
+        config(['address-map.connection' => 'sqlite', 'database.connections.sqlite.prefix' => 'am_']);
         $this->artisan('migrate', ['--database' => 'sqlite', '--path' => 'database/migrations/address-map'])
             ->assertSuccessful();
         $directory = sys_get_temp_dir().'/lapa-map-'.bin2hex(random_bytes(6));
@@ -38,6 +39,10 @@ class AddressMapTest extends TestCase
         }
 
         $url = '/dev/address-map/';
+        $this->postJson('/pro/address-map/suggest')->assertRedirect('/pro/login');
+        $this->actingAs(new User(['status' => 'active']));
+        $this->postJson('/pro/address-map/suggest', ['version' => 'fixture', 'query' => 'Свободы 12', 'region' => '76'])
+            ->assertOk()->assertJsonCount(2, 'items');
         $this->postJson($url.'suggest', ['version' => 'fixture', 'query' => 'Городской округ г. Ярославль, Свободы 12 корп. 2'])
             ->assertOk()->assertJsonCount(1, 'items')->assertJsonPath('items.0.key', 'gar-1');
         $this->postJson($url.'address', ['version' => 'fixture', 'key' => 'gar-2'])
