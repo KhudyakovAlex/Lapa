@@ -1,25 +1,70 @@
 import { createDockview, themeDark } from 'dockview';
 import 'dockview/dist/styles/dockview.css';
 import '../css/pro.css';
-import { createIcons, createElement as createIcon, PawPrint, PanelLeft, CircleUser, LogOut, FolderTree, Boxes, Users,
-    ShieldCheck, Columns3, PanelsTopLeft, Plus, Maximize, Minimize, X } from 'lucide';
+import '../css/address-field.css';
+import { createIcons, createElement as createIcon, PawPrint, PanelLeft, CircleUser, LogOut, FolderTree, Boxes, Users, Warehouse, ContactRound, ClipboardList,
+    ShieldCheck, Columns3, PanelsTopLeft, Plus, Maximize, Minimize, X, Package, PackageOpen, Router, Store, Save, Upload,
+    ChevronsFromAxisHorizontal, ChevronsToAxisHorizontal, List, Map as MapIcon } from 'lucide';
 import { bindModel } from './model';
 import { bindOfferPreview } from './offer-preview';
 import { bindOzonDev } from './ozon-dev';
 import { restoredPanelLayout } from './panel-space';
+import { bindTableSort } from './table-sort';
+import { bindInstances } from './instances';
+import { bindMarketplaces, checkAccount } from './marketplaces';
+import { trackPurchases } from './market-tracking';
+import { renderServiceIcons } from './service-icons';
+import { bindMapPlacement } from './map-placement';
 
 const shell = document.querySelector('#workspace');
 const nav = shell.querySelector('nav');
+for (const group of nav.querySelectorAll('details[data-nav-group]')) {
+    const storageKey = 'lapa.pro.nav.' + shell.dataset.user + '.' + group.dataset.navGroup;
+    try { group.open = localStorage.getItem(storageKey) === 'open'; }
+    catch { /* Группа остаётся свёрнутой без сохранённого состояния. */ }
+    group.addEventListener('toggle', () => {
+        try { localStorage.setItem(storageKey, group.open ? 'open' : 'closed'); }
+        catch { /* Меню работает и без хранилища. */ }
+    });
+}
+const scaleSelect = shell.querySelector('#pro-scale');
+const scaleKey = 'lapa.pro.scale';
+function applyScale() {
+    shell.style.setProperty('--pro-scale', Number(scaleSelect.value) / 100);
+}
+try {
+    const savedScale = localStorage.getItem(scaleKey);
+    if ([...scaleSelect.options].some(option => option.value === savedScale)) scaleSelect.value = savedScale;
+} catch { /* Хранилище браузера может быть недоступно. */ }
+applyScale();
+scaleSelect.addEventListener('change', () => {
+    applyScale();
+    try { localStorage.setItem(scaleKey, scaleSelect.value); }
+    catch { /* Масштаб применяется и без сохранения. */ }
+});
+
 const links = Object.fromEntries([...nav.querySelectorAll('a')].map(a => [a.dataset.key, a.href]));
-const titles = { tree: 'Категории', models: 'Модели устройств', model: 'Карточка модели',
+const inventoryPanel = ['instances', 'hubs', 'hub-models', 'kits', 'warehouses', 'employees', 'orders'].find(id => links[id]);
+const mapObjects = ['warehouse', 'employee', 'order'];
+const defaultLayout = links.tree ? 'catalog' : inventoryPanel ? 'inventory' : 'access';
+const titles = { tree: 'Категории', models: 'Модели', model: 'Карточка модели',
+    marketplaces: 'Мои маркетплейсы', protocols: 'Протоколы', 'marketplace-directory': 'Маркетплейсы',
+    'hub-models': 'Модели хабов', 'hub-model': 'Модель хаба', 'firmware-versions': 'Версии прошивки',
+    instances: 'Экземпляры', instance: 'Карточка экземпляра', issues: 'Проблемы экземпляра',
+    employees: 'Сотрудники', employee: 'Сотрудник', orders: 'Заказы', order: 'Заказ',
+    warehouses: 'Склады', warehouse: 'Склад', hubs: 'Хабы', hub: 'Хаб', kits: 'Комплекты', kit: 'Комплект',
     offers: 'Предложения', category: 'Категория', users: 'Пользователи', user: 'Пользователь',
-    roles: 'Роли и права', role: 'Роль', dashboard: 'Сводка' };
+    roles: 'Роли и права', role: 'Роль', dashboard: 'Сводка', map: 'Карта' };
 const parents = { models: 'tree', model: 'models', offers: 'model', category: 'tree',
+    instance: 'instances', issues: 'instance', order: 'orders',
+    employee: 'employees', warehouse: 'warehouses', hub: 'hubs', 'hub-model': 'hub-models', kit: 'kits',
     user: 'users', role: 'roles', roles: 'users' };
 const panels = new Map();
+const maps = new WeakMap();
+const locationEditors = new WeakMap();
 const pendingOffers = new WeakMap();
 const modelCards = new Map();
-bindOzonDev(shell, panels, pendingOffers, modelCards);
+bindOzonDev(shell, panels, pendingOffers, modelCards, refresh);
 const key = 'lapa.pro.v1.' + shell.dataset.user;
 let expandedSpace = null;
 const dock = createDockview(document.querySelector('#dock'), {
@@ -30,11 +75,16 @@ const dock = createDockview(document.querySelector('#dock'), {
         element.dataset.panel = id;
         element.tabIndex = -1;
         element.addEventListener('input', event => {
+            if (id === 'instances' || id === 'map' || event.target.matches('[data-automatic], [data-discover], [data-segment-filter], [data-archive-filter], [data-scan], [data-receipt] input, [data-movement] input[type=checkbox]') || event.target.closest('[data-preview]')) return;
+            if (event.target.closest('[data-pro-map]')) return;
             element.dataset.dirty = '1';
             if (event.target.form) event.target.form.dataset.changed = '1';
         });
         panels.set(id, element);
-        return { element, init() {}, dispose() { panels.delete(id); } };
+        return { element, init() {}, dispose() {
+            detachMapContent(element);
+            panels.delete(id);
+        } };
     },
     defaultTabComponent: 'tab',
     createTabComponent({ id }) {
@@ -44,7 +94,7 @@ const dock = createDockview(document.querySelector('#dock'), {
         title.textContent = titles[id];
         title.title = titles[id];
         const expand = dockButton('На всё пространство', Maximize);
-        expand.className = 'expand-panel';
+        expand.classList.add('expand-panel');
         expand.append(createIcon(Minimize, { class: 'restore-icon', 'aria-hidden': 'true' }));
         const close = dockButton('Закрыть вкладку', X);
         element.append(title, expand, close);
@@ -71,8 +121,8 @@ const dock = createDockview(document.querySelector('#dock'), {
         return { element, init() {}, dispose() {} };
     },
 });
-createIcons({ icons: { PawPrint, PanelLeft, CircleUser, LogOut, FolderTree, Boxes, Users,
-    ShieldCheck, Columns3, PanelsTopLeft, Plus } });
+createIcons({ icons: { PawPrint, PanelLeft, CircleUser, LogOut, FolderTree, Boxes, Users, Warehouse, ContactRound, ClipboardList,
+    ShieldCheck, Columns3, PanelsTopLeft, Plus, Package, PackageOpen, Router, Store, Save, List, Map: MapIcon } });
 document.querySelector('#toggle').onclick = () => shell.classList.toggle('collapsed');
 
 let timer;
@@ -91,6 +141,7 @@ function discard(ids) {
 function dockButton(label, icon) {
     const button = document.createElement('button');
     button.type = 'button';
+    button.className = 'service-action';
     button.title = label;
     button.setAttribute('aria-label', label);
     button.append(createIcon(icon, { 'aria-hidden': 'true' }));
@@ -138,12 +189,12 @@ window.addEventListener('beforeunload', event => {
     if ([...panels.values()].some(p => p.dataset.dirty)) event.preventDefault();
 });
 
-function open(id, activate = true) {
+function open(id, activate = true, parent = parents[id]) {
     if (!dock.getPanel(id)) {
-        const ref = dock.getPanel(parents[id]);
+        const ref = dock.getPanel(parent);
         const split = !expandedSpace && ref && innerWidth >= 820;
         const narrowTree = id === 'models' && split && dock.groups.length === 1;
-        const direction = id === 'offers' || id === 'category' ? 'below' : 'right';
+        const direction = ['offers', 'category', 'issues'].includes(id) ? 'below' : 'right';
         dock.addPanel({
             id, title: titles[id], component: id,
             position: split ? { referencePanel: ref, direction } : undefined,
@@ -157,23 +208,138 @@ function open(id, activate = true) {
 
 function render(id, content, url, activate = true) {
     const pane = open(id, activate);
+    const previousStock = id === 'instances' && !activate && pane.dataset.url === url ? pane.querySelector('[data-stock]') : null;
     pane.dataset.url = url;
     delete pane.dataset.dirty;
     if (id === 'tree') {
-        const closed = new Set([...pane.querySelectorAll('details[data-category]:not([open])')]
+        const expanded = new Set([...pane.querySelectorAll('details[data-category][open]')]
             .map(branch => branch.dataset.category));
         for (const branch of content.querySelectorAll('details[data-category]')) {
-            branch.open = !closed.has(branch.dataset.category);
+            branch.open = expanded.has(branch.dataset.category);
+        }
+        for (const button of content.querySelectorAll('[data-tree-action]')) {
+            const expand = button.dataset.treeAction === 'expand';
+            button.append(createIcon(expand ? ChevronsFromAxisHorizontal : ChevronsToAxisHorizontal, { 'aria-hidden': 'true' }));
+            button.onclick = () => {
+                for (const branch of pane.querySelectorAll('.tree-cat:not(.tree-leaf)')) {
+                    branch.open = expand;
+                }
+            };
         }
     }
+    const previousSort = pane.querySelector('th[aria-sort]');
+    const segment = pane.querySelector('[data-segment-filter]')?.value;
+    const archive = pane.querySelector('[data-archive-filter]')?.value;
+    detachMapContent(pane);
     pane.replaceChildren(content);
+    renderServiceIcons(pane);
+    bindTableSort(pane, previousSort);
+    if (id === 'instances' || id === 'instance') bindInstances(pane, previousStock);
+    if (id === 'hub') {
+        const status = pane.querySelector('[data-hub-status]');
+        const warehouse = status?.form.elements.warehouse_id;
+        if (warehouse) {
+            const required = status.dataset.hubStatus.split(' ');
+            status.onchange = () => { warehouse.required = required.includes(status.value); };
+        }
+    }
+    if (id === 'hub-model') {
+        for (const add of pane.querySelectorAll('[data-add-slot]')) {
+            add.onclick = () => {
+                const group = add.closest('.hub-slot-group');
+                const select = group.querySelector('select').cloneNode(true);
+                select.value = '';
+                group.append(select);
+                select.focus();
+            };
+        }
+    }
+    if (id === 'marketplaces') bindMarketplaces(pane, tracker);
+    if (id === 'models') bindModelFilters(pane, segment, archive);
     if (id === 'model') bindModel(pane.firstElementChild);
     if (id === 'offers') bindOfferPreview(pane);
+    if (id === 'map') maps.set(pane, attachMap(pane));
+    if (id === 'order') bindOrder(pane.querySelector('[data-order-form]'));
+    if (mapObjects.includes(id)) {
+        const editor = bindMapPlacement(pane, id, () => placementMap(id), notify);
+        locationEditors.set(pane, editor);
+        maps.get(panels.get('map'))?.then(map => editor?.attach(map));
+    }
     if (pane.querySelector('.errors')) pane.dataset.dirty = '1';
+}
+
+function bindOrder(form) {
+    if (!form) return;
+    const { required_type: type, employee_id: employee, status } = form.elements;
+    function update() {
+        const minimum = Number(type.selectedOptions[0]?.dataset.level || 0);
+        for (const option of employee.options) {
+            option.disabled = Number(option.dataset.level) < minimum;
+            if (option.disabled && option.selected) employee.value = '';
+        }
+        employee.required = ['in_progress', 'completed'].includes(status.value);
+    }
+    type.onchange = status.onchange = update;
+    update();
+}
+
+function detachMapContent(pane) {
+    locationEditors.get(pane)?.destroy();
+    locationEditors.delete(pane);
+    maps.get(pane)?.then(map => map?.destroy());
+    maps.delete(pane);
+}
+
+async function attachMap(pane) {
+    const container = pane.querySelector('[data-pro-map]');
+    if (!container) return;
+    const isCurrent = () => panels.get(pane.dataset.panel) === pane && pane.contains(container);
+    try {
+        const [{ mountAddressMap }, { objectMap }] = await Promise.all([
+            import('./address-map/index'), import('./object-map'),
+        ]);
+        if (!isCurrent()) return;
+        const map = objectMap(pane, container, mountAddressMap, {
+            theme: 'dominion', attributionControl: false,
+            regionBoundaries: container.dataset.regionBoundaries,
+            regionAreas: container.dataset.regionAreas,
+            countryOutline: container.dataset.countryOutline,
+            regionalOverview: container.dataset.regionalOverview,
+        });
+        for (const kind of mapObjects) locationEditors.get(panels.get(kind))?.attach(map);
+        return map;
+    } catch {
+        if (isCurrent()) container.textContent = 'Не удалось загрузить карту. Откройте вкладку заново.';
+    }
+}
+
+function bindModelFilters(pane, segment = '', archive = '') {
+    const filter = pane.querySelector('[data-segment-filter]');
+    const state = pane.querySelector('[data-archive-filter]');
+    if (!filter || !state) return;
+    const rows = pane.querySelectorAll('tr[data-segment]');
+    const empty = pane.querySelector('[data-segment-empty]');
+    filter.value = segment;
+    state.value = archive;
+    function apply() {
+        let visible = 0;
+        for (const row of rows) {
+            row.hidden = (!!filter.value && row.dataset.segment !== filter.value)
+                || (!!state.value && row.dataset.archive !== state.value);
+            if (!row.hidden) visible++;
+        }
+        empty.hidden = !rows.length || visible > 0;
+        pane.classList.toggle('segment-filtered', !!filter.value || !!state.value);
+    }
+    filter.addEventListener('change', apply);
+    state.addEventListener('change', apply);
+    apply();
 }
 
 function route(main) {
     const [, module, sub, action] = main.dataset.route.split('.');
+    if (module === 'marketplaces') return module;
+    if (module === 'instances' && sub === 'issues') return 'issues';
     if (module === 'catalog') {
         if (sub === 'index') return 'tree';
         if (sub === 'categories') return 'category';
@@ -273,8 +439,26 @@ function emptyPanel(id, url, text) {
 }
 
 async function refresh(id, url = links[id]) {
-    if (!url || panels.get(id)?.dataset.dirty) return;
-    display(...await request(url), id, false);
+    if (!url) return;
+    if (panels.get(id)?.dataset.dirty) {
+        // После создания аккаунта сохраняем уже введённые ФИО, тип и адрес.
+        if (id === 'employee') {
+            const select = panels.get(id).querySelector('select[name="user_id"]');
+            const [main] = await request(url);
+            const fresh = main.querySelector('select[name="user_id"]');
+            if (select?.isConnected && fresh) {
+                fresh.value = select.value;
+                select.replaceWith(fresh);
+            }
+        }
+        return;
+    }
+    const result = await request(url);
+    if (id === 'map') {
+        const map = await maps.get(panels.get(id));
+        if (map) return map.replaceObjects(result[0]);
+    }
+    display(...result, id, false);
 }
 
 function closeCards(...ids) {
@@ -286,15 +470,53 @@ async function navigate(main, url, source, submitted = false) {
     const hasCard = main.querySelector('[data-model]');
     const invalid = main.querySelector('.errors');
     const affected = id === 'models' || id === 'model' ? ['model', 'offers'] : [id];
+    if (id === 'instance') affected.push('issues');
     if (parents[source] === id && source !== 'models') affected.push(source);
     if (!submitted && !discard(affected)) return;
     if (id === 'models' && !panels.has('tree')) await refresh('tree');
     if (parents[source] === id && !['models', 'model'].includes(source) && !hasCard) closeCards(source);
     display(main, url);
+    if (id === 'instance' && !submitted) {
+        const link = main.querySelector('[data-open-panel="issues"]');
+        const showIssues = new URL(url).searchParams.has('issues');
+        if (!link) closeCards('issues');
+        else if (showIssues || panels.has('issues')) {
+            if (panels.has('issues')) emptyPanel('issues', link.href, 'Загрузка…');
+            display(...await request(link.href), 'issues', showIssues);
+        }
+    }
     if (source === 'offers' && hasCard) dock.getPanel('offers')?.api.setActive();
     if (!submitted || invalid) return;
+    const related = {
+        employee: ['employees', 'map', 'orders', 'order'], users: ['employees', 'employee', 'order'],
+        order: ['orders', 'map'],
+        warehouse: ['warehouses', 'map', 'hub', 'hubs', 'instances', 'instance', 'marketplaces'],
+        hub: ['hubs', 'kits', 'kit', 'instance', 'instances', 'warehouse'], instance: ['hub', 'warehouse'], marketplaces: ['hub', 'warehouse'],
+        kit: ['kits', 'hub'], protocols: ['models', 'model'],
+        'marketplace-directory': ['models', 'model', 'offers', 'marketplaces'],
+        'hub-model': ['hub-models', 'hubs', 'hub'], 'firmware-versions': ['hubs', 'hub'],
+        models: ['hub-model', 'hub'],
+    }[id] || [];
+    if (['hub', 'instance', 'marketplaces'].includes(id) && panels.get('models')?.querySelector('[data-part-counts]')) {
+        related.push('models');
+    }
+    await Promise.all(related.filter(other => panels.get(other)?.dataset.url)
+        .map(other => refresh(other, panels.get(other).dataset.url)));
+    if (['instance', 'issues', 'marketplaces'].includes(id) && panels.has('instances')) {
+        await refresh('instances', panels.get('instances').dataset.url);
+    }
+    if (id === 'instance' && panels.get('marketplaces')?.querySelector('[data-purchase]')) {
+        await refresh('marketplaces', panels.get('marketplaces').dataset.url);
+    }
+    if (id === 'marketplaces' && main.querySelector('[data-purchase]') && panels.has('instance')) {
+        await refresh('instance', panels.get('instance').dataset.url);
+    }
+    if (id === 'instance' && panels.has('issues')) {
+        const issuesUrl = main.querySelector('[data-open-panel="issues"]')?.href;
+        if (issuesUrl === panels.get('issues').dataset.url) await refresh('issues', issuesUrl);
+    }
     if (id === 'tree' && panels.has('models')) await refresh('models', panels.get('models').dataset.url);
-    if (id === 'models' && source !== 'offers' && panels.has('tree')) await refresh('tree');
+    if (id === 'models' && (source !== 'offers' || !hasCard) && panels.has('tree')) await refresh('tree');
     if (['roles', 'role', 'users'].includes(id)) {
         for (const other of ['roles', 'users']) if (other !== id && panels.has(other)) await refresh(other);
     }
@@ -311,7 +533,50 @@ async function run(action) {
     finally { busy = false; shell.removeAttribute('aria-busy'); }
 }
 
+// Для перетаскивания карточка и основная карта должны быть видны одновременно.
+async function placementMap(kind) {
+    try {
+        if (expandedSpace) togglePanelSpace(kind);
+        const card = dock.getPanel(kind);
+        if (!card) return;
+        if (!panels.has('map')) {
+            open('map', true, kind);
+            await loadPanels(['map'], 'map');
+        }
+        const panel = dock.getPanel('map');
+        if (!panel || !dock.getPanel(kind)) return;
+        if (panel.group === card.group) {
+            panel.api.moveTo({ group: card.group, position: innerWidth < 820 ? 'bottom' : 'left' });
+        }
+        card.api.setActive();
+        panel.api.setActive();
+        persist();
+        const pane = panels.get('map');
+        const map = await maps.get(pane);
+        const canvas = pane?.querySelector('.am-canvas');
+        if (map && canvas) return { map, canvas };
+        notify('Не удалось открыть карту.', true);
+    } catch {
+        notify('Не удалось расположить карту рядом с карточкой.', true);
+    }
+}
+
+async function showOnMap(kind, id) {
+    if (!panels.has('map')) await loadPanels(['map'], 'map');
+    else dock.getPanel('map').api.setActive();
+    const pane = panels.get('map');
+    if (!pane) return;
+    const map = await maps.get(pane);
+    if (!map) throw Error('Не удалось открыть карту.');
+    if (!map.focusObject(kind, id)) throw Error('Нет точки на карте. Обновите панель «Карта».');
+}
+
 shell.addEventListener('click', event => {
+    for (const kind of mapObjects) {
+        const attr = 'data-show-' + kind;
+        const pin = event.target.closest('[' + attr + ']');
+        if (pin) return run(() => showOnMap(kind, pin.getAttribute(attr)));
+    }
     const a = event.target.closest('a');
     if (!a || a.target || event.ctrlKey || event.metaKey || event.shiftKey || a.origin !== location.origin) return;
     event.preventDefault();
@@ -321,7 +586,7 @@ shell.addEventListener('click', event => {
         dock.getPanel(a.dataset.key).api.setActive();
         return;
     }
-    if (a.classList.contains('brand')) return run(() => layout(links.tree ? 'catalog' : 'access'));
+    if (a.classList.contains('brand')) return run(() => layout(defaultLayout));
     if (a.closest('.category-actions')) a.closest('.category-actions').hidePopover();
     const offers = a.hasAttribute('data-open-offers');
     if (offers && panels.has('offers')) {
@@ -335,16 +600,18 @@ shell.addEventListener('click', event => {
             pendingOffers.delete(a);
             return;
         }
-        if (id === 'model' && source === 'models' && new URL(a.href).searchParams.has('model')) {
+        if (id === 'model' && ['models', 'instances'].includes(source) && new URL(a.href).searchParams.has('model')) {
             if (!discard(['model', 'offers'])) return;
             const pane = open('model');
             try {
                 if (!pane.dataset.url) pane.textContent = 'Загрузка…';
-                const list = panels.get('models');
-                const [main, url] = await loadModel(a, list);
-                list.querySelector('tr.selected')?.classList.remove('selected');
-                a.closest('tr').classList.add('selected');
-                list.dataset.url = url;
+                const list = source === 'models' ? panels.get('models') : null;
+                const [main, url] = list ? await loadModel(a, list) : await request(a.href, { panel: 'model' });
+                if (list) {
+                    list.querySelector('tr.selected')?.classList.remove('selected');
+                    a.closest('tr').classList.add('selected');
+                    list.dataset.url = url;
+                }
                 display(main, url, 'model');
             } finally { if (!pane.dataset.url) closeCards('model'); }
             return;
@@ -354,7 +621,7 @@ shell.addEventListener('click', event => {
             if (!discard(['model', 'offers'])) return;
             return loadPanels(['tree', 'models'], id);
         }
-        const pane = open(id);
+        const pane = open(id, true, source === 'map' && mapObjects.includes(id) ? source : parents[id]);
         pane.textContent = 'Загрузка…';
         try {
             const result = await request(a.href, { panel: offers ? 'model' : '1' });
@@ -371,6 +638,8 @@ shell.addEventListener('submit', event => {
     if (!pane || event.defaultPrevented) return;
     event.preventDefault();
     const id = pane.dataset.panel;
+    if (form.querySelector('[data-hub-status]')?.value === 'retired'
+        && !confirm('Списать хаб? Вернуть его в работу после списания нельзя.')) return;
     const body = new FormData(form);
     const affected = ['models', 'model', 'offers'].includes(id) ? ['model', 'offers'] : [id];
     const editing = form.id === 'model-save' || form.id.startsWith('offer-') ||
@@ -416,11 +685,18 @@ function persist() {
 dock.onDidLayoutChange(() => { if (!busy) persist(); });
 
 async function layout(name) {
+    await layoutsReady;
+    const state = defaultLayouts[name];
+    if (state) return restore(state, name);
     if (!discard([...panels.keys()])) return;
+    await openDefault(name);
+}
+
+async function openDefault(name) {
     expandedSpace = null;
     if (innerWidth <= 760) shell.classList.remove('collapsed');
     dock.clear();
-    const ids = name === 'catalog' ? ['tree', 'models'] : ['users', 'roles'];
+    const ids = name === 'catalog' ? ['tree', 'models'] : name === 'inventory' ? [inventoryPanel] : ['users', 'roles'];
     await loadPanels(ids.filter(id => links[id]));
     if (!panels.size) await refresh('dashboard', location.origin + '/pro');
 }
@@ -437,65 +713,167 @@ async function loadPanels(ids, active = null) {
     }));
 }
 
-async function restore(state) {
+function restoreUrl(id, value) {
+    const root = ['instance', 'issues'].includes(id) ? 'instances' : ['category', 'tree'].includes(id) ? 'tree' :
+        ['model', 'offers'].includes(id) ? 'models' : links[id] ? id : parents[id];
+    const base = id === 'dashboard' ? shell.querySelector('.brand').href : links[root];
+    if (!base || typeof value !== 'string') return null;
+    const url = new URL(value, location.origin).href;
+    if (url === base || ['/', '?', '#'].some(separator => url.startsWith(base + separator))) return url;
+    return null;
+}
+
+async function restore(state, fallback = defaultLayout) {
     if (!discard([...panels.keys()])) return;
     expandedSpace = null;
     if (innerWidth <= 760) shell.classList.remove('collapsed');
     const cache = new Map();
     dock.fromJSON(state.layout);
     await Promise.all([...panels.keys()].map(async id => {
-        const url = state.urls[id];
-        const root = ['category', 'tree'].includes(id) ? 'tree' :
-            ['model', 'offers'].includes(id) ? 'models' : links[id] ? id : parents[id];
-        if (!links[root] || typeof url !== 'string' || !(url === links[root] || url.startsWith(links[root] + '/') ||
-            url.startsWith(links[root] + '?'))) {
-            closeCards(id);
-            return;
-        }
         try {
+            const url = restoreUrl(id, state.urls[id]);
+            if (!url) return closeCards(id);
             panels.get(id).textContent = 'Загрузка…';
             if (!cache.has(url)) cache.set(url, request(url));
             const [main, href] = await cache.get(url);
             display(main.cloneNode(true), href, id, false);
         } catch (err) { closeCards(id); notify(err.message, true); }
     }));
-    if (!panels.size) await layout(links.tree ? 'catalog' : 'access');
+    if (!panels.size) await openDefault(fallback);
 }
 
-const presets = new Map(read('.presets') || []);
-function showPresets() {
-    const list = document.querySelector('#presets');
+const layoutsUrl = shell.dataset.layoutsUrl;
+const csrfToken = shell.querySelector('input[name="_token"]').value;
+const tracker = trackPurchases(shell, links.marketplaces, checkAccount, notify);
+const personalLayouts = new Map();
+const browserLayouts = new Map(read('.presets') || []);
+let defaultLayouts = {};
+
+async function layoutRequest(path = '', method = 'GET', data) {
+    const response = await fetch(layoutsUrl + path, {
+        method,
+        cache: 'no-store',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken },
+        body: JSON.stringify(data),
+    });
+    if (response.status === 419 || response.redirected) {
+        location.assign('/pro/login');
+        throw Error('Войдите заново');
+    }
+    if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        if (response.status === 422) throw Error('Проверьте название и состав панелей. Название может содержать до 120 символов.');
+        throw Error(error?.message || 'Не удалось сохранить раскладку');
+    }
+    if (response.status !== 204) return response.json();
+}
+
+function portableState(state) {
+    const urls = Object.fromEntries(Object.entries(state.urls).map(([id, value]) => {
+        const url = new URL(value, location.origin);
+        return [id, url.pathname + url.search + url.hash];
+    }));
+    return { layout: state.layout, urls };
+}
+
+function layoutRow(name, state) {
+    const row = document.createElement('div');
+    row.className = 'layout-row';
+    const button = document.createElement('button');
+    button.textContent = name;
+    button.onclick = () => run(() => restore(state));
+    row.append(button);
+    return row;
+}
+
+function layoutAction(label, icon, action) {
+    const button = dockButton(label, icon);
+    button.classList.add('layout-action');
+    button.onclick = action;
+    return button;
+}
+
+function showLayouts() {
+    const list = nav.querySelector('#personal-layouts');
+    const browserList = nav.querySelector('#browser-layouts');
     list.replaceChildren();
-    for (const [name, state] of presets) {
-        const row = document.createElement('div');
-        const apply = document.createElement('button');
-        apply.textContent = name;
-        apply.onclick = () => run(() => restore(state));
-        const remove = document.createElement('button');
-        remove.textContent = '×';
-        remove.title = 'Удалить раскладку';
-        remove.onclick = () => {
-            if (confirm('Удалить раскладку «' + name + '»?')) {
-                presets.delete(name);
-                showPresets();
-            }
-        };
-        row.append(apply, remove);
+    browserList.replaceChildren();
+    browserList.hidden = !browserLayouts.size;
+    for (const { id, name, state } of personalLayouts.values()) {
+        const row = layoutRow(name, state);
+        row.append(
+            layoutAction('Перезаписать «' + name + '»', Save, () => overwriteLayout('/' + id, name, record => {
+                personalLayouts.set(id, record);
+                showLayouts();
+            })),
+            layoutAction('Удалить «' + name + '»', X, () => {
+                if (!busy && confirm('Удалить раскладку «' + name + '»?')) run(async () => {
+                    await layoutRequest('/' + id, 'DELETE');
+                    personalLayouts.delete(id);
+                    showLayouts();
+                    notify('Раскладка удалена');
+                });
+            }),
+        );
         list.append(row);
     }
-    save('.presets', [...presets]);
+    for (const [name, state] of browserLayouts) {
+        const row = layoutRow(name, state);
+        row.append(layoutAction('Перенести в аккаунт «' + name + '»', Upload, () => createLayout(state, name)));
+        browserList.append(row);
+    }
 }
-showPresets();
+
+function createLayout(state, browserName = null) {
+    if (busy) return;
+    const name = prompt('Название раскладки', browserName ?? '')?.trim();
+    if (!name) return;
+    run(async () => {
+        const record = await layoutRequest('', 'POST', { name, state: portableState(state) });
+        personalLayouts.set(record.id, record);
+        if (browserName !== null) {
+            browserLayouts.delete(browserName);
+            save('.presets', [...browserLayouts]);
+        }
+        showLayouts();
+        notify('Раскладка сохранена');
+    });
+}
+
+function overwriteLayout(path, name, onSaved, shared = false) {
+    if (!canSaveLayout() || !confirm('Перезаписать раскладку «' + name + '»' + (shared ? ' для всех?' : '?'))) return;
+    run(async () => {
+        const state = portableState(snapshot());
+        const record = await layoutRequest(path, 'PUT', { state });
+        onSaved(record ?? state);
+        notify('Раскладка перезаписана');
+    });
+}
+
+function canSaveLayout() {
+    if (busy) return false;
+    if (panels.size && [...panels.values()].every(panel => panel.dataset.url)) return true;
+    notify('Откройте панели для сохранения раскладки', true);
+    return false;
+}
+
 document.querySelector('#save').onclick = () => {
-    const name = prompt('Название раскладки')?.trim();
-    if (!name || !panels.size || busy) return;
-    if (presets.has(name) && !confirm('Заменить раскладку?')) return;
-    presets.set(name, snapshot());
-    showPresets();
+    if (canSaveLayout()) createLayout(snapshot());
 };
 for (const button of nav.querySelectorAll('[data-layout]')) {
     button.onclick = () => run(() => layout(button.dataset.layout));
 }
+for (const button of nav.querySelectorAll('[data-overwrite-default]')) {
+    const key = button.dataset.overwriteDefault;
+    const name = button.previousElementSibling.textContent.trim();
+    button.onclick = () => overwriteLayout('/defaults/' + key, name, state => { defaultLayouts[key] = state; }, true);
+}
+showLayouts();
+const layoutsReady = layoutRequest().then(({ personal, defaults }) => {
+    defaultLayouts = defaults;
+    for (const layout of personal) personalLayouts.set(layout.id, layout);
+    showLayouts();
+}).catch(() => notify('Не удалось загрузить сохранённые раскладки', true));
 
 const initial = document.querySelector('body > main');
 initial.remove();
@@ -506,7 +884,7 @@ run(async () => {
         if (saved?.layout) {
             try { await restore(saved); return; } catch { dock.clear(); }
         }
-        await layout(links.tree ? 'catalog' : 'access');
+        await layout(defaultLayout);
     } else {
         const url = location.href;
         history.replaceState(null, '', '/pro');

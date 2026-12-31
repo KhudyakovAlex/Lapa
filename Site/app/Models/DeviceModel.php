@@ -5,16 +5,36 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class DeviceModel extends Model
 {
-    public const PROTOCOLS = [
-        'none' => '— ничего —',
-        'zigbee' => 'Zigbee',
-        'matter_wifi' => 'Matter по Wi-Fi',
+    public const SEGMENTS = [
+        'standard' => 'Стандарт',
+        'premium' => 'Премиум',
     ];
 
-    protected $fillable = ['category_id', 'title', 'description', 'protocol', 'sort_order'];
+    protected $attributes = ['segment' => 'standard'];
+
+    protected $fillable = ['category_id', 'title', 'description', 'protocol', 'segment', 'sort_order'];
+
+    protected $casts = ['archived_at' => 'datetime'];
+
+    public function displayTitle(): string
+    {
+        return $this->title.($this->archived_at ? ' · В архиве' : '');
+    }
+
+    // Вызывается для используемой модели под блокировкой её строки.
+    public function archiveIfUnlisted(): void
+    {
+        // В транзакции импорта до блокировки модели уже могли читать старый список предложений.
+        if (! $this->archived_at && ! $this->offers()->lockForUpdate()->first(['id'])) {
+            $this->archived_at = now();
+            $this->save();
+        }
+    }
 
     public function category(): BelongsTo
     {
@@ -23,7 +43,17 @@ class DeviceModel extends Model
 
     public function protocolLabel(): string
     {
-        return self::PROTOCOLS[$this->protocol] ?? '—';
+        return $this->protocolEntry?->title ?? $this->protocol;
+    }
+
+    public function protocolEntry(): BelongsTo
+    {
+        return $this->belongsTo(DeviceProtocol::class, 'protocol', 'code');
+    }
+
+    public function instances(): HasMany
+    {
+        return $this->hasMany(DeviceInstance::class);
     }
 
     public function offers(): HasMany
@@ -34,5 +64,51 @@ class DeviceModel extends Model
     public function photos(): HasMany
     {
         return $this->hasMany(DevicePhoto::class)->orderBy('sort_order')->orderBy('id');
+    }
+
+    public function deleteFromCatalog(bool $onlyIfEmpty = false): bool
+    {
+        return DB::transaction(function () use ($onlyIfEmpty) {
+            $model = self::lockForUpdate()->findOrFail($this->id);
+            if ($onlyIfEmpty && $model->offers()->exists()) {
+                return false;
+            }
+            if ($model->hasExternalReferences()) {
+                if ($onlyIfEmpty) {
+                    $model->archiveIfUnlisted();
+                }
+
+                return false;
+            }
+
+            $paths = $model->photos()->pluck('path');
+            $model->delete();
+            foreach ($paths as $path) {
+                DevicePhoto::removeFileAfterCommit($path);
+            }
+
+            return true;
+        });
+    }
+
+    private function hasExternalReferences(): bool
+    {
+        // Защищаем в том числе связи с каскадным удалением в будущих заказах и комплектах.
+        foreach (Schema::getTableListing(schemaQualified: false) as $table) {
+            if (in_array($table, ['device_offers', 'device_photos'], true)) {
+                continue;
+            }
+            foreach (Schema::getForeignKeys($table) as $key) {
+                if ($key['foreign_table'] !== $this->getTable()) {
+                    continue;
+                }
+                $index = array_search($this->getKeyName(), $key['foreign_columns'], true);
+                if ($index !== false && DB::table($table)->where($key['columns'][$index], $this->id)->exists()) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }

@@ -1,5 +1,5 @@
 <section id="offers" data-offers data-model-id="{{ $model->id }}">
-    <h2 class="model-card-title">Предложения для «{{ $model->title }}»</h2>
+    <h2 class="model-card-title">Предложения для «{{ $model->title }}» @if ($model->archived_at)<span class="archive-label">В архиве</span>@endif</h2>
 
     @forelse ($model->offers as $offer)
         @php
@@ -12,9 +12,26 @@
             <div class="offer-row">
                 <div class="offer-summary">
         @endif
-                    <strong>{{ $offer->label() }}</strong>
+                    @if ($shop = $offer->marketplace())
+                        @include('pro.catalog._shop_logo')
+                    @else
+                        <strong>{{ $offer->label() }}</strong>
+                    @endif
                     <span>{{ $offer->price === null ? 'Цена не указана' : number_format((float) $offer->price, 2, ',', ' ').' ₽' }}</span>
                     <span class="hint">{{ $offer->deliveryLabel() ?? 'Срок не указан' }}</span>
+                    <span title="Рейтинг товара">{{ $offer::ratingLabel($offer->rating) }}</span>
+                    <span>Отзывов {{ $offer->reviews_count === null ? '—' : number_format($offer->reviews_count, 0, ',', ' ') }}</span>
+                    @if ($offer->sales_count !== null)
+                        <span>Продаж {{ number_format($offer->sales_count, 0, ',', ' ') }}</span>
+                    @endif
+                    @if ($offer->seller || $offer->seller_rating !== null)
+                        <span class="offer-seller">Продавец {{ $offer->seller ?? '—' }}
+                            @if ($offer->seller_rating !== null)
+                                {{ $offer::ratingLabel($offer->seller_rating, $offer->seller_rating_percent) }}
+                            @endif
+                        </span>
+                    @endif
+                    <span class="hint">Проверено {{ $offer->checked_on?->format('d.m.Y') ?? '—' }}</span>
                     <a href="{{ $offer->url }}" target="_blank" rel="noopener noreferrer">Открыть товар ↗</a>
         @if ($canUpdate)
                 </summary>
@@ -30,14 +47,15 @@
                         <form class="inline-form" method="post" action="{{ route('pro.catalog.offers.move', $offer) }}">
                             @csrf
                             <input type="hidden" name="direction" value="{{ $direction }}">
-                            <button class="btn" type="submit" @disabled($direction === 'up' ? $loop->parent->first : $loop->parent->last)>{{ $label }}</button>
+                            <button class="btn service-action" type="submit" title="{{ $label }}" aria-label="Переместить предложение {{ mb_strtolower($label) }}"
+                                @disabled($direction === 'up' ? $loop->parent->first : $loop->parent->last)><i data-lucide="arrow-{{ $direction }}"></i></button>
                         </form>
                     @endforeach
                     <form class="inline-form" method="post" action="{{ route('pro.catalog.offers.destroy', $offer) }}"
-                        onsubmit="return confirm('Удалить предложение?')">
+                        onsubmit="return confirm('Снять предложение? Если оно последнее, модель с экземплярами или другими связями останется в архиве. Неиспользуемая модель и её фотографии будут удалены вместе с последним предложением.')">
                         @csrf
                         @method('delete')
-                        <button class="btn btn-danger" type="submit">Удалить</button>
+                        <button class="btn service-action btn-danger" type="submit" title="Удалить предложение" aria-label="Удалить предложение"><i data-lucide="x"></i></button>
                     </form>
                 </div>
             </details>

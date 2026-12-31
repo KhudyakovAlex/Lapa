@@ -1,14 +1,26 @@
 @extends('pro.layout')
 
-@section('title', 'Модели устройств — Lapa Pro')
+@section('title', 'Модели — Lapa Pro')
 
 @section('content')
     @php $canUpdate = auth()->user()->hasPermission('catalog', 'update'); @endphp
+    @php $canViewInstances = auth()->user()->hasPanel('instances') && auth()->user()->hasPermission('instances', 'read'); @endphp
     <div class="models-layout">
         <div class="models-main">
             <div class="card">
                 <div class="models-head">
                     <strong>Модели</strong>
+                    <select data-archive-filter aria-label="Фильтр по архиву">
+                        <option value="">Все модели</option>
+                        <option value="active">Активные</option>
+                        <option value="archived">В архиве</option>
+                    </select>
+                    <select data-segment-filter aria-label="Фильтр по сегменту">
+                        <option value="">Все сегменты</option>
+                        @foreach (\App\Models\DeviceModel::SEGMENTS as $value => $label)
+                            <option value="{{ $value }}">{{ $label }}</option>
+                        @endforeach
+                    </select>
                     @if ($canUpdate)
                         <a data-open-panel="model" class="btn btn-primary" href="{{ route('pro.catalog.models.create', ['category_id' => $selectedCategory]) }}">+ модель</a>
                     @endif
@@ -28,74 +40,95 @@
                     <thead>
                         <tr>
                             <th></th>
-                            <th>Название</th>
-                            <th>Категория</th>
-                            <th>Протокол</th>
-                            <th>Описание</th>
-                            <th>Предложения</th>
+                            <th data-sort="text">Название</th>
+                            <th class="protocol-cell" data-sort="text">Протокол</th>
+                            <th data-sort="number">Сегмент</th>
+                            <th class="offer-stat" data-sort="number">Предложений</th>
+                            <th class="offer-stat" data-sort="number">Мин. цена</th>
+                            <th class="offer-stat" data-sort="number">Мин. срок</th>
+                            <th class="offer-stat" data-sort="number">Макс. рейтинг</th>
+                            <th class="offer-stat" data-sort="number" title="Сумма по предложениям с известным числом отзывов">Всего отзывов</th>
                             <th></th>
                         </tr>
                     </thead>
                     <tbody>
                         @forelse ($models as $model)
-                            <tr @if ($selectedModel && $selectedModel->id === $model->id) class="selected" @endif>
+                            <tr data-segment="{{ $model->segment }}" data-archive="{{ $model->archived_at ? 'archived' : 'active' }}" @if ($selectedModel && $selectedModel->id === $model->id) class="selected" @endif>
                                 <td>
-                                    @if ($photo = $model->photos->first())
-                                        <span class="thumb-wrap">
-                                            <img class="model-thumb" src="{{ asset($photo->path) }}" alt="">
-                                            <span class="thumb-pop"><img src="{{ asset($photo->path) }}" alt=""></span>
-                                        </span>
-                                    @endif
+                                    @include('pro._photo_thumbnail', ['photoUrl' => $model->photos->isEmpty() ? null : asset($model->photos->first()->path)])
                                 </td>
                                 <td>
                                     <a data-open-panel="model" href="{{ route('pro.catalog.models.index', ['category' => $selectedCategory, 'model' => $model->id]) }}">{{ $model->title }}</a>
+                                    @if ($model->archived_at)
+                                        <span class="archive-label">В архиве</span>
+                                    @endif
+                                    @isset($model->available_count)
+                                        <div class="hint" data-part-counts>
+                                            <a data-open-panel="instances" href="{{ route('pro.instances.index', ['model' => $model->id]) }}">Свободно {{ $model->available_count }} · В хабах {{ $model->installed_count }} · Ожидается {{ $model->expected_count }}</a>
+                                        </div>
+                                    @endisset
                                 </td>
-                                <td>{{ $categories->get($model->category_id)?->title }}</td>
-                                <td>
-                                    @if ($model->protocol !== 'none')
-                                        <span class="badge">{{ $model->protocolLabel() }}</span>
+                                <td class="protocol-cell" data-value="{{ $model->protocol === 'none' ? '' : $model->protocolLabel() }}">
+                                    @if ($model->protocol !== 'none' && ($logo = $model->protocolEntry?->logo))
+                                        <img class="catalog-logo" src="{{ asset('logos/'.$logo) }}"
+                                            alt="{{ $model->protocolLabel() }}" title="{{ $model->protocolLabel() }}">
+                                    @elseif ($model->protocol !== 'none')
+                                        {{ $model->protocolLabel() }}
                                     @endif
                                 </td>
-                                <td>{{ \Illuminate\Support\Str::limit((string) $model->description, 80) }}</td>
-                                <td>
-                                    @forelse ($model->offers as $offer)
-                                        <div>
-                                            <a href="{{ $offer->url }}" target="_blank" rel="noopener noreferrer">{{ $offer->label() }}@if ($offer->price !== null) — {{ number_format((float) $offer->price, 2, ',', ' ') }} ₽@endif</a>
-                                            @if ($offer->deliveryLabel())
-                                                <span class="hint">({{ $offer->deliveryLabel() }})</span>
-                                            @endif
-                                        </div>
-                                    @empty
-                                        <span class="hint">—</span>
-                                    @endforelse
+                                <td data-value="{{ array_search($model->segment, array_keys($model::SEGMENTS), true) }}">
+                                    <span class="badge segment-{{ $model->segment }}">{{ $model::SEGMENTS[$model->segment] }}</span>
                                 </td>
+                                @php
+                                    $minPrice = $model->offers->min('price');
+                                    $minDays = $model->offers->min('delivery_from');
+                                    $rating = $model->offers->max('rating');
+                                    $reviews = $model->offers->pluck('reviews_count')->filter(fn ($count) => $count !== null);
+                                    $reviewCount = $reviews->isEmpty() ? null : $reviews->sum();
+                                    $offersByShop = $model->offers->groupBy(fn ($offer) => $offer->marketplace())->forget('');
+                                @endphp
+                                <td class="offer-stat" data-value="{{ $model->offers->count() }}">
+                                    @foreach ($offersByShop as $shop => $offers)
+                                        @php $offer = $offers->whereNotNull('price')->sortBy('price', SORT_NUMERIC)->first() ?? $offers->first(); @endphp
+                                        <a href="{{ $offer->url }}" target="_blank" rel="noopener noreferrer">
+                                            @include('pro.catalog._shop_logo')
+                                        </a>
+                                    @endforeach
+                                    <span class="offer-count">{{ $model->offers->count() }}</span>
+                                </td>
+                                <td class="offer-stat" data-value="{{ $minPrice }}">{{ $minPrice === null ? '—' : number_format((float) $minPrice, 2, ',', ' ').' ₽' }}</td>
+                                <td class="offer-stat" data-value="{{ $minDays }}">{{ $minDays === null ? '—' : $minDays.' дн.' }}</td>
+                                <td class="offer-stat" data-value="{{ $rating }}">{{ \App\Models\DeviceOffer::ratingLabel($rating) }}</td>
+                                <td class="offer-stat" data-value="{{ $reviewCount }}" title="Известно для {{ $reviews->count() }} из {{ $model->offers->count() }} предложений">{{ $reviewCount === null ? '—' : number_format($reviewCount, 0, ',', ' ') }}</td>
                                 <td class="nowrap">
                                     @if ($canUpdate)
-                                        <form class="inline-form" method="post" action="{{ route('pro.catalog.models.move', $model) }}">
+                                        <form class="inline-form model-move" method="post" action="{{ route('pro.catalog.models.move', $model) }}">
                                             @csrf
                                             <input type="hidden" name="direction" value="up">
-                                            <button class="btn" type="submit" title="Выше" @disabled(! $model->canMoveUp)>↑</button>
+                                            <button class="btn service-action" type="submit" title="Выше" aria-label="Переместить модель выше" @disabled(! $model->canMoveUp)><i data-lucide="arrow-up"></i></button>
                                         </form>
-                                        <form class="inline-form" method="post" action="{{ route('pro.catalog.models.move', $model) }}">
+                                        <form class="inline-form model-move" method="post" action="{{ route('pro.catalog.models.move', $model) }}">
                                             @csrf
                                             <input type="hidden" name="direction" value="down">
-                                            <button class="btn" type="submit" title="Ниже" @disabled(! $model->canMoveDown)>↓</button>
+                                            <button class="btn service-action" type="submit" title="Ниже" aria-label="Переместить модель ниже" @disabled(! $model->canMoveDown)><i data-lucide="arrow-down"></i></button>
                                         </form>
-                                        <a data-open-panel="model" class="btn" href="{{ route('pro.catalog.models.index', ['category' => $selectedCategory, 'model' => $model->id]) }}" title="Изменить">✎</a>
+                                        <a data-open-panel="model" class="btn service-action" href="{{ route('pro.catalog.models.index', ['category' => $selectedCategory, 'model' => $model->id]) }}"
+                                            title="Изменить" aria-label="Изменить модель «{{ $model->title }}»"><i data-lucide="pencil"></i></a>
                                         <form class="inline-form" method="post" action="{{ route('pro.catalog.models.destroy', $model) }}"
                                             onsubmit="return confirm('Удалить модель и её предложения?')">
                                             @csrf
                                             @method('delete')
-                                            <button class="btn btn-danger" type="submit">×</button>
+                                            <button class="btn service-action btn-danger" type="submit" title="Удалить модель" aria-label="Удалить модель «{{ $model->title }}»"><i data-lucide="x"></i></button>
                                         </form>
                                     @endif
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="7" class="hint">Моделей пока нет.</td></tr>
+                            <tr><td colspan="10" class="hint">Моделей пока нет.</td></tr>
                         @endforelse
                     </tbody>
                 </table>
+                <p class="hint" data-segment-empty hidden>В этой категории нет моделей с выбранными параметрами.</p>
             </div>
 
             @if ($selectedModel)

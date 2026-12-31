@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\CatalogCategory;
 use App\Models\DeviceModel;
 use App\Models\DevicePhoto;
+use App\Models\HubModelSlot;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class DeviceModelController extends Controller
 {
@@ -27,7 +29,13 @@ class DeviceModelController extends Controller
         $category = $categories->get($request->integer('category') ?: $selectedModel?->category_id);
         $selectedCategory = $category?->id;
 
-        $allModels = DeviceModel::with(['offers', 'photos'])
+        $allModels = DeviceModel::with(['offers', 'photos', 'protocolEntry'])
+            ->when($category?->hub_part_key && $request->user()->hasPanel('instances') && $request->user()->hasPermission('instances', 'read'),
+                fn ($query) => $query->withCount([
+                    'instances as available_count' => fn ($q) => $q->where('status', 'stored')->doesntHave('hubs'),
+                    'instances as installed_count' => fn ($q) => $q->has('hubs'),
+                    'instances as expected_count' => fn ($q) => $q->whereIn('status', ['ordered', 'incoming']),
+                ]))
             ->when($category, fn ($query) => $query->whereIn('category_id', $category->descendantIds($categories)))
             ->orderBy('category_id')->orderBy('sort_order')->orderBy('id')
             ->get();
@@ -94,6 +102,13 @@ class DeviceModelController extends Controller
     {
         $data = $this->validateModel($request);
         if ((int) $data['category_id'] !== (int) $model->category_id) {
+            if (HubModelSlot::where('device_model_id', $model->id)->exists()) {
+                throw ValidationException::withMessages(['category_id' => 'Нельзя менять тип комплектующего в конфигурации хаба.']);
+            }
+            $target = CatalogCategory::findOrFail($data['category_id']);
+            if ((bool) $model->category->hub_part_key !== (bool) $target->hub_part_key && $model->instances()->exists()) {
+                throw ValidationException::withMessages(['category_id' => 'Нельзя менять назначение модели с экземплярами между устройством и комплектующим.']);
+            }
             $data['sort_order'] = (int) DeviceModel::where('category_id', $data['category_id'])->max('sort_order') + 1;
         }
 
@@ -136,20 +151,18 @@ class DeviceModelController extends Controller
 
     public function destroy(DeviceModel $model)
     {
-        foreach ($model->photos as $photo) {
-            $this->deletePhoto($photo->path);
+        if (! $model->deleteFromCatalog()) {
+            return back()->with('error', 'Модель используется в других записях. Удаление невозможно.');
         }
-        $categoryId = $model->category_id;
-        $model->delete();
 
-        return redirect()->route('pro.catalog.models.index', ['category' => $categoryId])
+        return redirect()->route('pro.catalog.models.index', ['category' => $model->category_id])
             ->with('status', 'Модель удалена.');
     }
 
     public function destroyPhoto(DevicePhoto $photo)
     {
-        $this->deletePhoto($photo->path);
         $photo->delete();
+        DevicePhoto::removeFileAfterCommit($photo->path);
 
         return back()->with('status', 'Фото удалено.');
     }
@@ -214,8 +227,10 @@ class DeviceModelController extends Controller
     {
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
-            'category_id' => ['required', 'integer', 'exists:catalog_categories,id'],
-            'protocol' => ['required', Rule::in(array_keys(DeviceModel::PROTOCOLS))],
+            'category_id' => ['required', 'integer', Rule::exists('catalog_categories', 'id')
+                ->where(fn ($query) => $query->whereNull('hub_part_key')->orWhere('hub_part_key', '!=', 'root'))],
+            'protocol' => ['required', 'string', 'exists:device_protocols,code'],
+            'segment' => ['sometimes', 'required', Rule::in(array_keys(DeviceModel::SEGMENTS))],
             'description' => ['nullable', 'string', 'max:5000'],
             'photos' => ['nullable', 'array', 'max:10'],
             'photos.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:4096'],
@@ -249,12 +264,5 @@ class DeviceModelController extends Controller
         $file->move($dir, $name);
 
         return 'uploads/catalog/'.$name;
-    }
-
-    private function deletePhoto(?string $path): void
-    {
-        if ($path && str_starts_with($path, 'uploads/catalog/') && is_file(public_path($path))) {
-            unlink(public_path($path));
-        }
     }
 }

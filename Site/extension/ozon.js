@@ -13,8 +13,10 @@
             button { cursor:pointer; font-weight:650; }
             button:hover { filter:brightness(1.1); }
             button:disabled { opacity:.5; cursor:default; }
-            #launch, section { box-shadow:0 6px 26px #0005; background:#1c2129; }
-            #launch { border-radius:24px; padding:11px 18px; }
+            #actions button, section { box-shadow:0 6px 26px #0005; background:#1c2129; }
+            #actions button { border-radius:24px; padding:11px 16px; }
+            #actions #update { background:#ff8a59; color:#211611; }
+            #diff { margin-top:10px; white-space:pre-line; color:#9fe1ce; font-size:13px; overflow-wrap:anywhere; }
             b { font-size:11px; color:#ff955f; letter-spacing:1px; margin-left:6px; }
             section { border:1px solid #424a56; border-radius:15px; padding:17px;
                 width:min(356px,calc(100vw - 44px)); max-height:calc(100vh - 48px); overflow:auto; }
@@ -29,12 +31,16 @@
             #save { margin-top:14px; background:#ff8a59; color:#211611; border:none; width:100%; }
             #status:empty { display:none; }
         </style>
-        <button id="launch">＋ В Лапу <b>DEV</b></button>
-        <section hidden aria-label="Добавить предложение в Лапу">
+        <div id="actions" class="row">
+            <button id="launch">＋ В Лапу <b>DEV</b></button>
+            <button id="update" hidden>Обновить в Лапе</button>
+        </div>
+        <section hidden aria-label="Предложение в Лапе">
             <header><span>Лапа Pro <b>DEV</b></span><button id="close" aria-label="Закрыть">×</button></header>
             <small id="source"></small>
             <form hidden>
                 <label>Модель<select id="model" required></select></label>
+                <label id="existing" hidden>Предложение<select id="offer"></select></label>
                 <small id="spec"></small>
                 <div id="match"></div>
                 <label id="manual"><input type="checkbox" id="confirm"> Проверил соответствие модели по карточке</label>
@@ -43,13 +49,28 @@
                     <label>Доставка от, дней<input type="number" min="0" max="3650" id="from"></label>
                     <label>До, дней<input type="number" min="0" max="3650" id="to"></label>
                 </div>
+                <div class="row">
+                    <label>Товар, ★<input type="number" step="0.01" min="0" max="5" id="rating"></label>
+                    <label>Отзывов<input type="number" min="0" id="reviews_count"></label>
+                    <label>Продаж<input type="number" min="0" id="sales_count"></label>
+                </div>
+                <div class="row">
+                    <label>Продавец<input maxlength="255" id="seller"></label>
+                    <label>Продавец, ★<input type="number" step="0.01" min="0" max="5" id="seller_rating"></label>
+                </div>
+                <small id="city"></small>
+                <div id="diff" aria-live="polite"></div>
+                <label id="full"><input type="checkbox" id="verified"> Проверил товар, наличие, цену, доставку в Ярославль и остальные доступные данные. Обновить дату проверки.</label>
                 <button id="save">Добавить в DEV</button>
             </form>
             <div id="status" role="status"></div>
         </section>`;
     const $ = selector => shadow.querySelector(selector);
-    const launch = $('#launch'), panel = $('section'), form = $('form'), select = $('#model');
+    const launch = $('#actions'), panel = $('section'), form = $('form'), select = $('#model');
     const status = $('#status'), save = $('#save');
+    const details = ['rating', 'reviews_count', 'sales_count', 'seller', 'seller_rating'];
+    const labels = { price: 'Цена, ₽', delivery_from: 'Доставка от', delivery_to: 'Доставка до',
+        rating: 'Товар, ★', reviews_count: 'Отзывы', sales_count: 'Продажи', seller: 'Продавец', seller_rating: 'Продавец, ★' };
     let path, context, version = 0, saving = false;
 
     function close() {
@@ -61,14 +82,28 @@
 
     // Ozon меняет товар без полной перезагрузки страницы.
     function syncPage() {
-        if (path !== location.pathname) {
+        const changed = path !== location.pathname;
+        if (changed) {
             close();
             path = location.pathname;
+            $('#update').hidden = true;
         }
         if (!/^\/product\/(?:[a-z0-9_-]+-)?\d+\/?$/i.test(path)) host.remove();
         else if (!host.isConnected) document.body.append(host);
+        if (changed) checkExisting();
+    }
+    async function checkExisting() {
+        const current = path;
+        if (!host.isConnected || !panel.hidden || !chrome.runtime?.id) return;
+        try {
+            const result = await chrome.runtime.sendMessage({ action: 'models', check: true });
+            if (current === path) $('#update').hidden = !result?.exists;
+        } catch {
+            // Pro может быть ещё не открыт.
+        }
     }
     syncPage();
+    window.addEventListener('focus', checkExisting);
     setInterval(syncPage, 750);
     $('#close').onclick = close;
     panel.onkeydown = event => {
@@ -105,6 +140,30 @@
         return { conflicts, missing };
     }
 
+    function currentOffer() {
+        return context?.matches?.find(item => item.id === Number($('#offer').value));
+    }
+
+    function values() {
+        return { price: $('#price').value, delivery_from: $('#from').value || null, delivery_to: $('#to').value || null,
+            ...Object.fromEntries(details.map(key => [key, $('#' + key).value.trim() || null])) };
+    }
+
+    function compareOffer(old) {
+        const next = values();
+        const lines = [];
+        for (const [key, label] of Object.entries(labels)) {
+            if (next[key] == null && !(key.startsWith('delivery_') && (next.delivery_from || next.delivery_to))) continue;
+            const before = old[key], after = next[key];
+            const percent = key === 'seller_rating' && old.seller_rating_percent;
+            if (before === after || (!percent && key !== 'seller' && before != null && after != null && Number(before) === Number(after))) continue;
+            lines.push(label + '  ' + (before ?? '—') + (percent ? '%' : '') + ' → ' + (after ?? '—'));
+        }
+        $('#diff').textContent = (lines.join('\n') || 'Значения не изменились.') +
+            '\nПоследняя проверка · ' + (old.checked_on ?? '—') + ($('#verified').checked ? ' → сегодня' : '');
+        return lines.length > 0;
+    }
+
     function review() {
         const model = context.models.find(item => item.id === Number(select.value));
         if (!model) {
@@ -113,12 +172,23 @@
             return;
         }
         const { conflicts, missing } = matchModel(model);
+        const old = currentOffer();
+        const changed = old && compareOffer(old);
+        const seller = $('#seller').value.trim();
+        if (old?.seller && seller && seller.toLowerCase() !== old.seller.toLowerCase()) conflicts.push('продавец');
+        if (old && context.product.seller && old.seller && context.product.seller.toLowerCase() !== old.seller.toLowerCase()) {
+            conflicts.push('магазин на странице');
+        }
+        if (!old && context.matches?.some(item => item.device_model_id === model.id)) {
+            conflicts.push('артикул уже есть, выберите «Обновить в Лапе»');
+        }
         $('#spec').textContent = [model.category, model.protocol].filter(Boolean).join(' · ');
         $('#match').classList.toggle('ok', !conflicts.length && !missing.length);
         $('#match').textContent = conflicts.length ? 'Не совпадает: ' + conflicts.join(', ')
             : missing.length ? 'Проверьте вручную: ' + missing.join(', ') : '✓ Характеристики совпадают';
         $('#manual').hidden = Boolean(conflicts.length || !missing.length);
-        save.disabled = saving || Boolean(conflicts.length) || (!$('#manual').hidden && !$('#confirm').checked);
+        save.disabled = saving || Boolean(conflicts.length) || (!$('#manual').hidden && !$('#confirm').checked)
+            || (old && !changed && !$('#verified').checked);
         return model;
     }
 
@@ -129,8 +199,17 @@
     };
     $('#confirm').onchange = review;
 
-    launch.onclick = async event => {
+    $('#offer').onchange = () => {
+        const old = currentOffer();
+        select.value = old ? String(old.device_model_id) : '';
+        $('#confirm').checked = $('#verified').checked = false;
+        $('#diff').textContent = '';
+        review();
+    };
+    form.oninput = () => { if (context && !saving) review(); };
+    $('#launch').onclick = $('#update').onclick = async event => {
         if (!event.isTrusted || saving) return;
+        const updating = event.currentTarget.id === 'update';
         const current = ++version;
         panel.hidden = false;
         launch.hidden = form.hidden = true;
@@ -146,20 +225,41 @@
                 status.textContent = result.error || 'Сначала добавьте модель в каталог Pro DEV.';
                 return;
             }
-            context = result;
+            const matches = result.matches ?? [];
+            $('#update').hidden = !matches.length;
+            if (updating && !matches.length) {
+                status.textContent = 'Предложение больше не найдено. Обновите Pro и карточку товара.';
+                return;
+            }
+            context = { ...result, product };
             $('#source').textContent += ' → ' + new URL(result.origin).host;
             select.replaceChildren(new Option('Выберите модель', ''),
-                ...result.models.map(item => new Option(item.title + ' · №' + item.id, item.id)));
+                ...result.models.map(item => new Option(item.title + (item.archived ? ' · В архиве' : '') + ' · №' + item.id, item.id)));
             if (result.selected) select.value = String(result.selected);
             if (!select.value) select.selectedIndex = 0;
+            select.disabled = updating;
+            $('#existing').hidden = !updating;
+            $('#offer').replaceChildren(new Option('Выберите предложение', ''),
+                ...matches.map(item => new Option('№' + item.id + ' · ' +
+                    result.models.find(m => m.id === item.device_model_id)?.title + ' · ' + (item.seller || 'без продавца'), item.id)));
+            if (updating) {
+                const match = matches.length === 1 ? matches[0] : null;
+                $('#offer').value = match ? String(match.id) : '';
+                select.value = match ? String(match.device_model_id) : '';
+            }
+            save.textContent = updating ? 'Сохранить изменения в DEV' : 'Добавить в DEV';
+            $('#verified').checked = false;
+            $('#diff').textContent = '';
+            $('#city').textContent = product.message || 'Проверьте срок для Ярославля.';
             $('#price').value = product.price ?? '';
             $('#from').value = product.delivery_from ?? '';
             $('#to').value = product.delivery_to ?? '';
+            for (const key of details) $('#' + key).value = product[key] ?? '';
             $('#confirm').checked = false;
             form.hidden = false;
             review();
             status.textContent = !product.price ? 'Укажите цену с карточки.' :
-                product.delivery_from == null ? 'Срок не найден. Проверьте доставку.' : '';
+                updating ? 'Пустые поля сохранят прежние данные. Срок заменяется целиком.' : '';
         } catch {
             if (version === current) status.textContent = 'Обновите вкладки Ozon и Pro DEV.';
         }
@@ -171,18 +271,24 @@
         const model = review();
         if (save.disabled) return;
         const from = $('#from').value, to = $('#to').value;
+        const old = currentOffer();
+        const verified = $('#verified').checked;
+        if (verified && !from && !to) {
+            status.textContent = 'Для полной проверки укажите срок доставки в Ярославль.';
+            return;
+        }
         if (from && to && Number(to) < Number(from)) {
             status.textContent = 'Проверьте границы срока доставки.';
             return;
         }
         const current = version;
-        save.disabled = select.disabled = saving = true;
+        save.disabled = select.disabled = $('#offer').disabled = saving = true;
         status.textContent = 'Сохраняю в DEV…';
         try {
             const result = await chrome.runtime.sendMessage({
                 action: 'save', tabId: context.tabId, model,
-                offer: { url: location.origin + path, price: $('#price').value,
-                    delivery_from: from || null, delivery_to: to || null },
+                offer: { url: location.origin + path, ...values(), verified,
+                    ...(old ? { offer_id: old.id, revision: old.revision } : {}) },
             });
             if (current !== version) return;
             if (result.error) {
@@ -191,11 +297,13 @@
             }
             form.hidden = true;
             status.className = 'ok';
-            status.textContent = (result.created ? 'Добавлено в DEV' : 'Уже есть в DEV') + ' · №' + result.id + ' · ' + model.title;
+            $('#update').hidden = false;
+            status.textContent = (result.updated ? 'Обновлено в DEV' : result.created ? 'Добавлено в DEV' : 'Уже есть в DEV') + ' · №' + result.id + ' · ' + model.title;
         } catch {
             status.textContent = 'Проверьте список предложений в Pro DEV.';
         } finally {
-            select.disabled = saving = false;
+            $('#offer').disabled = saving = false;
+            select.disabled = Boolean(old);
             if (context) review();
         }
     };

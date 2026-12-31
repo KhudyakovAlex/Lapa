@@ -2,7 +2,7 @@
 
 Решение: первая рабочая версия Лапы работает с **Zigbee** (основа) и **Matter по Wi-Fi**. **Tuya локально** и **Z-Wave** не делаем. **Matter по Thread** и **Bluetooth Mesh** — позже, после оценки рынка.
 
-Связано с шагом 6 `hub-fw-core` (Beads: Lapa-7iu).
+Связано с шагом `hub-fw-core` (Beads: Lapa-7iu) в [дорожной карте](../Docs/ROADMAP.md).
 
 ## Что есть сейчас
 

@@ -1,4 +1,4 @@
-importScripts('reader.js');
+importScripts('reader.js', 'accounts.js', 'purchases.js', 'order-cards.js', 'wb-delivery.js', 'wb-receipt.js', 'wb-receipt-search.js', 'ozon-receipt.js');
 
 const shops = {
     'ozon.ru': 'ozon', 'www.ozon.ru': 'ozon', 'ozon.onelink.me': 'ozon',
@@ -9,6 +9,13 @@ const shops = {
 };
 
 chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(String(id)));
+
+chrome.action.onClicked.addListener(tab => {
+    chrome.tabs.create({
+        windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id,
+        url: chrome.runtime.getURL('orders.html'),
+    });
+});
 
 async function lookup({ url, retry }, source) {
     const link = new URL(url);
@@ -27,7 +34,9 @@ async function lookup({ url, retry }, source) {
     if (!tab) {
         tab = await chrome.tabs.create({ url: link.href, windowId: source.windowId, active: true });
     }
-    const entry = { tabId: tab.id, url: link.href, product: tab.id === previous?.tabId ? previous.product : null };
+    const sameTab = tab.id === previous?.tabId;
+    const entry = { tabId: tab.id, url: link.href, product: sameTab ? previous.product : null,
+        sku: sameTab ? previous.sku : link.searchParams.get('sku_id') };
     await chrome.storage.session.set({ [key]: entry });
     const unavailable = { shop, message: 'Не удалось прочитать товар. Проверьте вкладку и нажмите «Считать ещё раз».' };
 
@@ -47,10 +56,11 @@ async function lookup({ url, retry }, source) {
         }
         if (productId(destination.pathname)) {
             entry.product = destination.pathname;
+            if (shop === 'aliexpress') entry.sku ??= destination.searchParams.get('sku_id');
             await chrome.storage.session.set({ [key]: entry });
         }
         const [response] = await chrome.scripting.executeScript({
-            target: { tabId: tab.id }, func: readOffer, args: [shop, destination.pathname],
+            target: { tabId: tab.id }, func: readOffer, args: [shop, destination.pathname, false, entry.sku],
         });
         if (!response.result) return unavailable;
         if ((response.result.price || response.result.delivery_from != null) &&
@@ -80,7 +90,8 @@ async function relayToDev(message, sender) {
             return { error: 'Изменилась вкладка или товар. Откройте окно добавления заново.' };
         }
     }
-    const result = await chrome.tabs.sendMessage(tab.id, message, { frameId: 0 });
+    const sku = url.pathname.match(/(\d+)\/?$/)[1];
+    const result = await chrome.tabs.sendMessage(tab.id, { ...message, sku }, { frameId: 0 });
     return { ...result, tabId: tab.id, origin: new URL(tab.url).origin };
 }
 
@@ -91,6 +102,16 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         return true;
     }
     if (!devOrigins.includes(sender.origin)) return;
+    if (message.action === 'open-wb-delivery') {
+        openWbDelivery(message, sender).then(respond, () => respond({ error: 'Не удалось найти доставку. Проверьте вход на Wildberries.' }));
+        return true;
+    }
+    if (message.action === 'marketplace-account') {
+        checkAccount(message, sender).then(respond, () => respond({
+            error: 'Не удалось проверить аккаунт. Откройте заказы, проверьте вход и повторите.',
+        }));
+        return true;
+    }
     lookup(message, sender.tab).then(respond, () => respond({
         message: 'Не удалось прочитать вкладку. Проверьте ссылку и повторите попытку.',
     }));

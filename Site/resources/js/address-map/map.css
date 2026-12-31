@@ -1,0 +1,105 @@
+.address-map {
+    --am-ink: #253738;
+    --am-muted: #526669;
+    --am-paper: #fcfbf6;
+    --am-rule: #d7dad1;
+    --am-accent: #10584e;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    color: var(--am-ink);
+    background: var(--am-paper);
+    font: 14px/1.45 system-ui, sans-serif;
+    container: address-map / inline-size;
+}
+
+.address-map [hidden] { display: none !important; }
+.address-map--map .am-map { flex: 1; min-height: 0; background: #0f1218; }
+.address-map button, .address-map input { font: inherit; }
+.address-map button {
+    color: var(--am-ink);
+    background: #fff;
+    border: 1px solid var(--am-rule);
+    border-radius: 6px;
+    padding: 6px 10px;
+    cursor: pointer;
+}
+.address-map button:hover { background: #eaf0e9; }
+.address-map :focus-visible { outline: 2px solid #19786a; outline-offset: 2px; }
+.address-map .am-primary { color: #fff; background: var(--am-accent); border-color: var(--am-accent); }
+.address-map .am-primary:hover { background: #0c493f; }
+.am-bar { display: flex; padding: 10px; gap: 7px; border-bottom: 1px solid var(--am-rule); }
+.am-query {
+    flex: 1;
+    width: 0;
+    min-width: 0;
+    min-height: 36px;
+    color: var(--am-ink);
+    background: #fff;
+    border: 1px solid #afbdb5;
+    border-radius: 6px;
+    padding: 6px 10px;
+}
+.am-overview { white-space: nowrap; }
+.am-content { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 30%); }
+.am-map { position: relative; min-height: 100px; background: #dbe9ed; }
+.am-canvas { position: absolute; inset: 0; }
+.am-canvas .maplibregl-ctrl button { padding: 0; border: 0; border-radius: 0; }
+.address-map--map .maplibregl-ctrl-group,
+.address-map--map .maplibregl-ctrl-group button { background: #232630; }
+.address-map--map .maplibregl-ctrl-group button + button { border-top: 1px solid #484c56; }
+.address-map--map .maplibregl-ctrl-group button:hover { background: #363943; }
+.address-map--map .maplibregl-ctrl-icon { filter: invert(1); }
+.address-map--map .am-fit-overview { display: grid; place-items: center; color: #d8dce4; }
+.am-fit-overview svg { width: 16px; height: 16px; }
+.am-region-hint, .am-region-hint .maplibregl-popup-content { pointer-events: none; }
+.am-region-hint .maplibregl-popup-content, .am-canvas-region-hint {
+    background: #232630;
+    color: #e0e4eb;
+    border: 1px solid #484c56;
+    border-radius: 5px;
+    padding: 5px 9px;
+    font: 13px/1.35 system-ui, sans-serif;
+}
+.am-region-hint .maplibregl-popup-tip { display: none; }
+.am-canvas-fallback .am-canvas-controls { z-index: 1; }
+.am-canvas-controls button { color: #d8dce4; font-weight: 700; }
+.am-canvas-controls button:disabled { color: #626775; cursor: default; }
+.am-canvas-region-hint { white-space: nowrap; pointer-events: none; }
+.am-map-message {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    right: 51px;
+    width: fit-content;
+    margin: 0;
+    background: var(--am-paper);
+    color: var(--am-muted);
+    border: 1px solid var(--am-rule);
+    border-radius: 5px;
+    padding: 5px 8px;
+    pointer-events: none;
+}
+.am-panel { background: var(--am-paper); border-left: 1px solid var(--am-rule); overflow: auto; }
+.am-sheet { padding: 11px; }
+.am-sheet-title { font-weight: 650; cursor: pointer; }
+.am-status, .am-precision { color: var(--am-muted); margin: 6px 0; }
+.am-status:empty { display: none; }
+.am-results { display: grid; gap: 5px; margin-top: 6px; }
+.address-map .am-result { text-align: left; min-width: 0; overflow-wrap: anywhere; }
+.am-result small { display: block; color: var(--am-muted); }
+.am-card h3 { font-size: 15px; line-height: 1.35; margin: 9px 0 0; overflow-wrap: anywhere; }
+.am-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
+.am-layer { display: flex; gap: 6px; align-items: center; margin-top: 7px; }
+.am-layers { border-top: 1px solid var(--am-rule); margin-top: 10px; padding-top: 3px; }
+.am-layer input { accent-color: var(--am-accent); }
+
+@container address-map (width < 490px) {
+    .am-content { display: flex; flex-direction: column; }
+    .am-map { flex: 1; }
+    .am-panel { max-height: 45%; border-left: 0; border-top: 1px solid var(--am-rule); }
+    .am-sheet { padding: 7px 10px; }
+}

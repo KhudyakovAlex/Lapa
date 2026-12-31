@@ -10,10 +10,10 @@
     <table class="permission-matrix">
         <thead>
             <tr>
-                <th scope="col">Раздел</th>
-                <th scope="col">Открыть панель</th>
+                <th scope="col" data-sort="text">Раздел</th>
+                <th scope="col" data-sort="checkbox">Открыть панель</th>
                 @foreach ($columns as $label)
-                    <th scope="col">{{ $label }}</th>
+                    <th scope="col" data-sort="checkbox">{{ $label }}</th>
                 @endforeach
             </tr>
         </thead>
@@ -23,7 +23,7 @@
                     <th scope="row">{{ $type->title }}</th>
                     <td>
                         @if ($panel = $matchedPanels->get($type->name))
-                            <input type="checkbox" name="panels[]" value="{{ $panel->id }}"
+                            <input type="checkbox" name="panels[]" value="{{ $panel->id }}" @disabled(! $canUpdate)
                                 aria-label="{{ $type->title }} — открыть панель" @checked(in_array($panel->id, $selectedPanels))>
                         @else
                             —
@@ -32,7 +32,7 @@
                     @foreach ($columns as $key => $label)
                         <td>
                             @if ($action = $type->actions->firstWhere('name', $key))
-                                <input type="checkbox" name="permissions[]" value="{{ $action->id }}"
+                                <input type="checkbox" name="permissions[]" value="{{ $action->id }}" @disabled(! $canUpdate)
                                     aria-label="{{ $type->title }} — {{ $label }}" @checked(in_array($action->id, $selectedActions))>
                             @else
                                 —
@@ -46,14 +46,14 @@
 </div>
 @foreach ($otherPanels as $panel)
     <label>
-        <input type="checkbox" name="panels[]" value="{{ $panel->id }}" @checked(in_array($panel->id, $selectedPanels))>
+        <input type="checkbox" name="panels[]" value="{{ $panel->id }}" @disabled(! $canUpdate) @checked(in_array($panel->id, $selectedPanels))>
         Открыть панель «{{ $panel->title }}»
     </label>
 @endforeach
 @foreach ($resourceTypes as $type)
     @foreach ($type->actions->whereNotIn('name', array_keys($columns)) as $action)
         <label>
-            <input type="checkbox" name="permissions[]" value="{{ $action->id }}" @checked(in_array($action->id, $selectedActions))>
+            <input type="checkbox" name="permissions[]" value="{{ $action->id }}" @disabled(! $canUpdate) @checked(in_array($action->id, $selectedActions))>
             {{ $type->title }} — {{ $action->title }}
         </label>
     @endforeach

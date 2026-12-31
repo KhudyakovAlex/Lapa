@@ -7,7 +7,6 @@ use App\Models\DeviceOffer;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class OfferWriter
@@ -29,11 +28,14 @@ class OfferWriter
         $data = self::validate($input);
 
         return DB::transaction(function () use ($model, $data, $skipDuplicate) {
-            DeviceModel::whereKey($model->id)->lockForUpdate()->firstOrFail();
+            $model = DeviceModel::whereKey($model->id)->lockForUpdate()->firstOrFail();
+            if ($model->archived_at) {
+                $model->archived_at = null;
+                $model->save();
+            }
             if ($skipDuplicate) {
                 $sku = self::ozonSku($data['url']);
-                $existing = $model->offers()->get()->first(fn (DeviceOffer $offer) =>
-                    $offer->url === $data['url'] || ($sku && self::ozonSku($offer->url) === $sku));
+                $existing = $model->offers()->get()->first(fn (DeviceOffer $offer) => $offer->url === $data['url'] || ($sku && self::ozonSku($offer->url) === $sku));
                 if ($existing) {
                     return $existing;
                 }
@@ -45,7 +47,18 @@ class OfferWriter
         });
     }
 
-    private static function ozonSku(string $url): ?string
+    public static function remove(DeviceOffer $offer): ?int
+    {
+        return DB::transaction(function () use ($offer) {
+            // Та же блокировка, что при добавлении предложения.
+            $model = DeviceModel::lockForUpdate()->findOrFail($offer->device_model_id);
+            $model->offers()->findOrFail($offer->id)->delete();
+
+            return $model->deleteFromCatalog(onlyIfEmpty: true) ? $model->category_id : null;
+        });
+    }
+
+    public static function ozonSku(string $url): ?string
     {
         return preg_match('~^https?://(?:www\.)?ozon\.ru/product/(?:[^/?]+-)?(\d+)/?(?:[?#]|$)~i', $url, $parts)
             ? $parts[1] : null;
@@ -63,12 +76,31 @@ class OfferWriter
             $input['price'] = $price === '' ? null : $price;
         }
 
+        foreach (['rating', 'seller_rating'] as $field) {
+            if (is_string($input[$field] ?? null)) {
+                $input[$field] = str_replace(',', '.', $input[$field]);
+            }
+        }
+        foreach (['reviews_count', 'sales_count'] as $field) {
+            if (is_string($input[$field] ?? null)) {
+                $input[$field] = preg_replace('/\h+/u', '', $input[$field]);
+            }
+        }
+        $sellerMax = ! empty($input['seller_rating_percent']) ? 100 : 5;
+        $today = now('Europe/Moscow')->toDateString();
         $data = Validator::make($input, [
-            'shop' => ['nullable', Rule::in(array_keys(DeviceOffer::SHOPS))],
+            'shop' => ['nullable', 'string', 'exists:marketplaces,code'],
             'url' => ['required', 'string', 'max:2048', 'url:http,https'],
             'price' => ['nullable', 'numeric', 'min:0', 'max:99999999.99'],
             'delivery_from' => ['nullable', 'integer', 'min:0', 'max:3650'],
             'delivery_to' => ['nullable', 'integer', 'min:0', 'max:3650'],
+            'rating' => ['nullable', 'numeric', 'decimal:0,2', 'between:0,5'],
+            'reviews_count' => ['nullable', 'integer', 'between:0,4294967295'],
+            'sales_count' => ['nullable', 'integer', 'between:0,4294967295'],
+            'seller' => ['nullable', 'string', 'max:255'],
+            'seller_rating' => ['nullable', 'numeric', 'decimal:0,2', 'between:0,'.$sellerMax],
+            'seller_rating_percent' => ['sometimes', 'boolean'],
+            'checked_on' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:'.$today],
         ])->validate();
 
         $data += ['shop' => null, 'price' => null, 'delivery_from' => null, 'delivery_to' => null];
@@ -79,6 +111,8 @@ class OfferWriter
                 'delivery_to' => 'Верхняя граница срока меньше нижней.',
             ]);
         }
+
+        $data += ['checked_on' => $today];
 
         return $data;
     }

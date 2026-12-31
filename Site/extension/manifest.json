@@ -1,13 +1,15 @@
 {
     "manifest_version": 3,
     "name": "Лапа Pro — предложения",
-    "version": "1.1.0",
-    "description": "Добавление предложений с Ozon в локальную Лапа Pro DEV и чтение цен из вкладок магазинов.",
+    "version": "1.15.0",
+    "description": "Предложения, выборочный импорт и проверка статусов закупок в Лапа Pro на Ozon, Wildberries и AliExpress.",
+    "action": { "default_title": "Лапа Pro · Проверить заказы" },
     "permissions": ["scripting", "storage"],
     "host_permissions": [
         "http://localhost/*", "http://127.0.0.1/*",
         "https://ozon.ru/*", "https://www.ozon.ru/*",
         "https://wildberries.ru/*", "https://www.wildberries.ru/*",
+        "https://receipt.wb.ru/*",
         "https://aliexpress.ru/*", "https://www.aliexpress.ru/*",
         "https://aliexpress.com/*", "https://www.aliexpress.com/*"
     ],

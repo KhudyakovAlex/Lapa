@@ -15,9 +15,12 @@
 /auth.json
 /node_modules
 /public/build
+/extension/build
 /public/fonts-manifest.dev.json
 /public/hot
 /public/storage
+/public/uploads/catalog/
+/public/address-map
 /storage/*.key
 /storage/pail
 /vendor

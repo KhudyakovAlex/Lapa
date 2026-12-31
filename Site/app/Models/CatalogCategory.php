@@ -14,10 +14,10 @@ class CatalogCategory extends Model
     /**
      * @return Collection<int, self>
      */
-    public static function tree(bool $withModelsExists = false): Collection
+    public static function tree(): Collection
     {
         $all = static::query()
-            ->when($withModelsExists, fn ($query) => $query->withExists('models'))
+            ->withCount('models')
             ->orderBy('sort_order')->orderBy('id')->get();
         $groups = $all->groupBy('parent_id');
         foreach ($all as $node) {

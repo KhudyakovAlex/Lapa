@@ -9,14 +9,34 @@ use App\Services\OfferParser;
 use App\Services\OfferWriter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class DeviceOfferController extends Controller
 {
-    public function ozonModels(): JsonResponse
+    public function ozonModels(Request $request): JsonResponse
     {
+        $request->validate(['sku' => ['sometimes', 'regex:/^\d{1,20}$/D']]);
+        $sku = $request->input('sku');
+        $matches = $sku ? DeviceOffer::where('url', 'like', '%'.$sku.'%')->get()
+            ->filter(fn (DeviceOffer $offer) => OfferWriter::ozonSku($offer->url) === $sku)->values() : collect();
+        if ($request->boolean('check')) {
+            return response()->json(['exists' => $matches->isNotEmpty()]);
+        }
         $models = DeviceModel::with('category')->orderBy('title')->get();
 
-        return response()->json(['models' => $models->map(fn (DeviceModel $model) => $this->ozonModel($model))]);
+        return response()->json([
+            'models' => $models->map(fn (DeviceModel $model) => $this->ozonModel($model)),
+            'matches' => $matches->map(fn (DeviceOffer $offer) => $offer->only([
+                'id', 'device_model_id', 'price', 'delivery_from', 'delivery_to', 'rating', 'reviews_count',
+                'sales_count', 'seller', 'seller_rating', 'seller_rating_percent',
+            ]) + ['revision' => $this->revision($offer), 'checked_on' => $offer->checked_on?->toDateString()]),
+        ]);
+    }
+
+    private function revision(DeviceOffer $offer): string
+    {
+        // updated_at имеет точность до секунды, учитываем и значения полей.
+        return hash('sha256', $offer->toJson());
     }
 
     private function ozonModel(DeviceModel $model): array
@@ -24,6 +44,7 @@ class DeviceOfferController extends Controller
         return [
             'id' => $model->id,
             'title' => $model->title,
+            'archived' => (bool) $model->archived_at,
             'category' => $model->category?->title,
             'protocol' => $model->protocolLabel(),
         ];
@@ -40,13 +61,53 @@ class DeviceOfferController extends Controller
             'price' => ['required', 'numeric', 'min:0.01', 'decimal:0,2'],
             'delivery_from' => ['nullable', 'integer'],
             'delivery_to' => ['nullable', 'integer'],
+            'verified' => ['sometimes', 'boolean'],
         ]);
-        $offer = OfferWriter::append($model, ['shop' => 'ozon'] + $data, skipDuplicate: true);
+        if ($request->boolean('verified') && ! isset($data['delivery_from']) && ! isset($data['delivery_to'])) {
+            abort(422);
+        }
+        unset($data['verified']);
+        $data += $request->only(['rating', 'reviews_count', 'sales_count', 'seller', 'seller_rating']);
+        $updating = $request->has('offer_id');
+        if ($updating) {
+            $input = $request->validate([
+                'offer_id' => ['required', 'integer', 'min:1'],
+                'revision' => ['required', 'string', 'size:64'],
+                'verified' => ['required', 'boolean'],
+            ]);
+            $offer = DB::transaction(function () use ($model, $input, $data) {
+                $current = $model->offers()->lockForUpdate()->find($input['offer_id']);
+                abort_if(! $current || $this->revision($current) !== $input['revision']
+                    || OfferWriter::ozonSku($current->url) !== OfferWriter::ozonSku($data['url']), 409);
+                $changes = array_filter($data, fn ($value) => $value !== null);
+                if ($current->seller && isset($changes['seller'])) {
+                    abort_if(mb_strtolower($current->seller) !== mb_strtolower($changes['seller']), 409);
+                }
+                if (isset($changes['delivery_from']) || isset($changes['delivery_to'])) {
+                    $changes += ['delivery_from' => null, 'delivery_to' => null];
+                }
+                if (isset($changes['seller_rating'])) {
+                    $changes['seller_rating_percent'] = false;
+                }
+                $changes['checked_on'] = $input['verified'] ? now('Europe/Moscow')->toDateString() : $current->checked_on?->toDateString();
+                $changes['url'] = $current->url;
+                $validated = OfferWriter::validate($changes + $current->only(['shop', 'delivery_from', 'delivery_to']));
+                $current->update(array_intersect_key($validated, $changes));
+
+                return $current;
+            });
+        } else {
+            if (! $request->boolean('verified')) {
+                $data['checked_on'] = null;
+            }
+            $offer = OfferWriter::append($model, ['shop' => 'ozon'] + $data, skipDuplicate: true);
+        }
 
         return response()->json([
             'id' => $offer->id,
             'created' => $offer->wasRecentlyCreated,
-            'panel' => view('pro.catalog._offers', ['model' => $model->load('offers'), 'canUpdate' => true])->render(),
+            'updated' => $updating,
+            'panel' => view('pro.catalog._offers', ['model' => $model->fresh('offers'), 'canUpdate' => true])->render(),
         ]);
     }
 
@@ -121,8 +182,14 @@ class DeviceOfferController extends Controller
 
     public function destroy(DeviceOffer $offer)
     {
-        $offer->delete();
+        $categoryId = OfferWriter::remove($offer);
+        if ($categoryId !== null) {
+            return redirect()->route('pro.catalog.models.index', ['category' => $categoryId])
+                ->with('status', 'Последнее предложение и модель удалены.');
+        }
 
-        return back()->with('status', 'Предложение удалено.');
+        $archived = DeviceModel::whereKey($offer->device_model_id)->whereNotNull('archived_at')->exists();
+
+        return back()->with('status', $archived ? 'Последнее предложение снято. Модель в архиве.' : 'Предложение удалено.');
     }
 }

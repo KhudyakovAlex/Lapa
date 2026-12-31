@@ -10,19 +10,23 @@ class CatalogController extends Controller
 {
     public function index()
     {
-        $roots = CatalogCategory::tree(withModelsExists: true);
+        $roots = CatalogCategory::tree();
 
-        $flagCategories = function (Collection $nodes) use (&$flagCategories): void {
+        $prepareTree = function (Collection $nodes) use (&$prepareTree): int {
+            $total = 0;
             $count = $nodes->count();
             foreach ($nodes->values() as $index => $node) {
                 $node->canMoveUp = $index > 0;
                 $node->canMoveDown = $index < $count - 1;
 
-                $flagCategories($node->children);
+                $node->modelCount = $node->models_count + $prepareTree($node->children);
+                $total += $node->modelCount;
             }
-        };
-        $flagCategories($roots);
 
-        return view('pro.catalog.index', compact('roots'));
+            return $total;
+        };
+        $total = $prepareTree($roots);
+
+        return view('pro.catalog.index', compact('roots', 'total'));
     }
 }

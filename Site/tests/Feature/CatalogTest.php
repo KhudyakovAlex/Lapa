@@ -2,18 +2,23 @@
 
 namespace Tests\Feature;
 
+use App\Models\Action;
 use App\Models\CatalogCategory;
 use App\Models\DeviceModel;
 use App\Models\DeviceOffer;
 use App\Models\DevicePhoto;
 use App\Models\Resource;
 use App\Models\Role;
+use App\Models\RolePermission;
 use App\Models\User;
+use App\Services\OfferParser;
 use Database\Seeders\AccessSeeder;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class CatalogTest extends TestCase
@@ -24,6 +29,64 @@ class CatalogTest extends TestCase
     {
         parent::setUp();
         $this->seed(AccessSeeder::class);
+    }
+
+    public function test_category_counts_include_nested_models_and_ignore_offers(): void
+    {
+        $root = CatalogCategory::create(['title' => 'Кнопки']);
+        $child = $root->children()->create(['title' => 'В подрозетник']);
+        $leaf = $child->children()->create(['title' => 'Без нуля']);
+        $root->children()->create(['title' => 'Накладные']);
+        $root->models()->create(['title' => 'Кнопка', 'protocol' => 'zigbee']);
+        $model = $leaf->models()->create(['title' => 'Выключатель', 'protocol' => 'matter_wifi']);
+        $model->offers()->create(['url' => 'https://example.org/1']);
+        $model->offers()->create(['url' => 'https://example.org/2']);
+
+        $this->actingAs(User::where('login', 'admin')->firstOrFail())
+            ->get('/pro/catalog', ['X-Pro-Panel' => '1'])->assertOk()
+            ->assertDontSee('data-category="'.$root->id.'" open', false)
+            ->assertDontSee('data-category="'.$child->id.'" open', false)
+            ->assertSeeInOrder(['popovertarget="category-actions-'.$root->id.'"', '</details>', 'id="category-actions-'.$root->id.'" popover'], false)
+            ->assertSeeInOrder(['Добавить категорию', 'aria-label="Раскрыть всё"', 'aria-label="Свернуть всё"'], false)
+            ->assertSeeText(['Все модели (2)', 'Кнопки (2)', 'В подрозетник (1)', 'Без нуля (1)', 'Накладные (0)']);
+    }
+
+    public function test_model_segment_defaults_to_standard_and_can_be_changed_manually(): void
+    {
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        $data = ['title' => 'Лампа', 'category_id' => $category->id, 'protocol' => 'zigbee'];
+        $this->actingAs(User::where('login', 'admin')->firstOrFail());
+        $this->post('/pro/catalog/models', $data)->assertRedirect();
+        $model = DeviceModel::where('title', 'Лампа')->firstOrFail();
+        $this->assertSame('standard', $model->segment);
+        $path = "/pro/catalog/models/{$model->id}";
+        foreach (['standard', 'premium'] as $segment) {
+            $this->put($path, $data + ['segment' => $segment])->assertSessionHasNoErrors();
+            $this->assertSame($segment, $model->fresh()->segment);
+            $this->get("/pro/catalog/models?model={$model->id}", ['X-Pro-Panel' => '1'])
+                ->assertOk()->assertSee('data-segment-filter', false)
+                ->assertSee('data-segment="'.$segment.'"', false)
+                ->assertSee('class="badge segment-'.$segment.'"', false)
+                ->assertDontSee('value="economy"', false)
+                ->assertSee('value="'.$segment.'" selected', false);
+        }
+        $this->put($path, $data + ['segment' => 'economy'])->assertSessionHasErrors('segment');
+        $this->put($path, $data + ['segment' => 'other'])->assertSessionHasErrors('segment');
+        $this->put($path, $data)->assertSessionHasNoErrors();
+        $this->assertSame('premium', $model->fresh()->segment);
+    }
+
+    public function test_migration_moves_economy_models_to_standard(): void
+    {
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        $economy = $category->models()->create(['title' => 'Лампа', 'protocol' => 'zigbee', 'segment' => 'economy']);
+        $premium = $category->models()->create(['title' => 'Бра', 'protocol' => 'zigbee', 'segment' => 'premium']);
+
+        $migration = require database_path('migrations/2026_12_31_000001_merge_economy_into_standard.php');
+        $migration->up();
+
+        $this->assertSame('standard', $economy->refresh()->segment);
+        $this->assertSame('premium', $premium->refresh()->segment);
     }
 
     public function test_filter_reads_categories_once_regardless_of_depth(): void
@@ -60,6 +123,63 @@ class CatalogTest extends TestCase
         $this->get($url, ['X-Pro-Panel' => '1'])->assertOk()->assertSee('models-layout')->assertSee('Бра');
     }
 
+    public function test_model_table_shows_independent_offer_minimums_and_counts(): void
+    {
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        $lamp = $category->models()->create(['title' => 'Лампа', 'protocol' => 'zigbee']);
+        $lamp->offers()->create(['url' => 'https://example.org/1', 'price' => '1290.50', 'delivery_from' => 5]);
+        $lamp->offers()->create(['url' => 'https://example.org/2', 'price' => '1500', 'delivery_from' => 2, 'delivery_to' => 4]);
+        $lamp->offers()->create(['url' => 'https://example.org/3']);
+        $light = $category->models()->create(['title' => 'Бра', 'protocol' => 'zigbee']);
+        $light->offers()->create(['url' => 'https://example.org/4', 'delivery_from' => 0]);
+        $category->models()->create(['title' => 'Люстра', 'protocol' => 'zigbee']);
+
+        $this->actingAs(User::where('login', 'admin')->firstOrFail())
+            ->get('/pro/catalog/models?category='.$category->id)->assertOk()
+            ->assertDontSee('<th>Категория</th>', false)
+            ->assertDontSee('<th>Описание</th>', false)
+            ->assertSee('data-sort="number">Мин. цена', false)
+            ->assertSee('data-value="1290.50">1 290,50 ₽', false)
+            ->assertSeeInOrder([
+                'Предложений', 'Мин. цена', 'Мин. срок',
+                'Лампа', 'class="offer-count">3</span>', '>1 290,50 ₽</td>', '>2 дн.</td>',
+                'Бра', 'class="offer-count">1</span>', '>—</td>', '>0 дн.</td>',
+                'Люстра', 'class="offer-count">0</span>', '>—</td>', '>—</td>',
+            ], false);
+    }
+
+    public function test_model_table_links_each_marketplace_logo_to_its_cheapest_offer(): void
+    {
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        $model = $category->models()->create(['title' => 'Бра', 'protocol' => 'matter_wifi']);
+        foreach ([
+            'ozon.ru/1' => null,
+            'www.ozon.ru/2' => '1000.00',
+            'ozon.ru/3' => '900.50',
+            'wildberries.ru/4' => '800.00',
+            'aliexpress.ru/5' => null,
+            'aliexpress.ru/6' => null,
+            'example.org/7' => '700.00',
+        ] as $url => $price) {
+            $model->offers()->create(['url' => 'https://'.$url, 'price' => $price]);
+        }
+        $this->actingAs(User::where('login', 'admin')->firstOrFail());
+        $response = $this->get('/pro/catalog/models?category='.$category->id)->assertOk()
+            ->assertSee('data-value="Matter по Wi-Fi"', false)
+            ->assertSee('data-value="7"', false)
+            ->assertSee('example.org');
+        $table = explode('</table>', $response->getContent())[0];
+        foreach (['matter_wifi' => 'Matter по Wi-Fi', 'ozon' => 'Ozon', 'wb' => 'Wildberries', 'aliexpress' => 'AliExpress'] as $key => $name) {
+            $this->assertFileExists(public_path("logos/{$key}.svg"));
+            $this->assertSame(1, substr_count($table, "logos/{$key}.svg"));
+            $this->assertStringContainsString('alt="'.$name.'"', $table);
+        }
+        foreach (['ozon' => 'ozon.ru/3', 'wb' => 'wildberries.ru/4', 'aliexpress' => 'aliexpress.ru/5'] as $key => $url) {
+            $pattern = '~<a href="https://'.preg_quote($url, '~').'" target="_blank" rel="noopener noreferrer">\s*<img[^>]+/logos/'.$key.'\.svg"~';
+            $this->assertMatchesRegularExpression($pattern, $table);
+        }
+    }
+
     public function test_model_list_preloads_only_first_eight_cards_with_their_own_offers(): void
     {
         $category = CatalogCategory::create(['title' => 'Свет']);
@@ -74,6 +194,51 @@ class CatalogTest extends TestCase
             ->assertDontSee('Модель «Лампа 9»')->assertSee('Лампа 9');
     }
 
+    public function test_last_offer_removes_unused_model_and_its_photos_but_keeps_category(): void
+    {
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        $model = $category->models()->create(['title' => 'Лампа']);
+        $first = $model->offers()->create(['url' => 'https://example.org/1']);
+        $last = $model->offers()->create(['url' => 'https://example.org/2']);
+        $path = 'uploads/catalog/'.bin2hex(random_bytes(12)).'.jpg';
+        UploadedFile::fake()->create('lamp.jpg')->move(public_path('uploads/catalog'), basename($path));
+        $photo = $model->photos()->create(['path' => $path]);
+        $this->actingAs(User::where('login', 'admin')->firstOrFail());
+        $this->delete("/pro/catalog/offers/{$first->id}")->assertRedirect();
+        $this->assertModelExists($model);
+        $this->assertFileExists(public_path($path));
+        $this->get('/pro/catalog/models?model='.$model->id)->assertSee('Неиспользуемая модель')->assertSee('останется в архиве');
+        $this->delete("/pro/catalog/offers/{$last->id}")
+            ->assertRedirect(route('pro.catalog.models.index', ['category' => $category->id]));
+        $this->assertModelMissing($last);
+        $this->assertModelMissing($model);
+        $this->assertModelMissing($photo);
+        $this->assertFileDoesNotExist(public_path($path));
+        $this->assertModelExists($category);
+    }
+
+    public function test_order_and_kit_references_protect_models_after_last_offer_is_removed(): void
+    {
+        $this->actingAs(User::where('login', 'admin')->firstOrFail());
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        foreach (['order_items', 'kit_items'] as $table) {
+            Schema::create($table, function (Blueprint $table) {
+                $table->foreignId('device_model_id')->constrained('device_models')->cascadeOnDelete();
+            });
+            $model = $category->models()->create(['title' => 'Лампа']);
+            $photo = $model->photos()->create(['path' => 'uploads/catalog/test.jpg']);
+            $offer = $model->offers()->create(['url' => 'https://example.org/1']);
+            DB::table($table)->insert(['device_model_id' => $model->id]);
+            $this->delete("/pro/catalog/offers/{$offer->id}")->assertRedirect();
+            $this->assertModelMissing($offer);
+            $this->assertNotNull($model->refresh()->archived_at);
+            $this->delete("/pro/catalog/models/{$model->id}")->assertSessionHas('error');
+            $this->assertModelExists($model);
+            $this->assertModelExists($photo);
+            $this->assertDatabaseHas($table, ['device_model_id' => $model->id]);
+        }
+    }
+
     public function test_guest_cannot_open_catalog(): void
     {
         $this->get('/pro/catalog')->assertRedirect('/pro/login');
@@ -84,7 +249,8 @@ class CatalogTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(['www.ozon.ru/*' => Http::response(<<<'HTML'
             <script type="application/ld+json">
-            {"@type":"Product","offers":{"priceCurrency":"RUB","price":"1458.50"}}
+            {"@type":"Product","aggregateRating":{"ratingValue":4.65,"reviewCount":77,"ratingCount":85},
+             "offers":{"priceCurrency":"RUB","price":"1458.50","seller":{"name":"Store","aggregateRating":{"ratingValue":98,"bestRating":100}}}}
             </script>
             <div data-widget="webDelivery">Доставка через 2–3 дня</div>
             HTML)]);
@@ -92,8 +258,65 @@ class CatalogTest extends TestCase
             ->postJson('/pro/catalog/offers/preview', ['url' => 'https://www.ozon.ru/product/switch-123/'])
             ->assertOk()->assertJson([
                 'shop' => 'ozon', 'price' => '1458.50', 'delivery_from' => 2, 'delivery_to' => 3,
+                'rating' => 4.65, 'reviews_count' => 77, 'seller' => 'Store', 'seller_rating' => 98, 'seller_rating_percent' => 1,
             ]);
         $this->assertDatabaseCount('device_offers', 0);
+    }
+
+    public function test_offer_details_are_validated_and_summarized_per_model(): void
+    {
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        $model = $category->models()->create(['title' => 'Лампа', 'protocol' => 'zigbee']);
+        $path = "/pro/catalog/models/{$model->id}/offers";
+        $this->actingAs(User::where('login', 'admin')->firstOrFail());
+        $input = ['url' => 'https://example.org/1', 'rating' => '4,85', 'reviews_count' => '1 250',
+            'seller' => 'Светик', 'seller_rating' => '97,45', 'seller_rating_percent' => '1', 'sales_count' => 2500];
+        $this->post($path, $input)->assertSessionHasNoErrors();
+        $offer = $model->offers()->firstOrFail();
+        $this->assertSame(now('Europe/Moscow')->toDateString(), $offer->checked_on->toDateString());
+        $this->assertSame(2500, $offer->sales_count);
+        $this->post($path, ['url' => 'https://example.org/2', 'rating' => 4.9, 'reviews_count' => 5]);
+        $this->post($path, ['url' => 'https://example.org/3']);
+        $this->get('/pro/catalog/models?model='.$model->id)->assertOk()
+            ->assertSeeInOrder(['Макс. рейтинг', 'Всего отзывов', '4,9 ★', '1 255', '4,85 ★', 'Светик', '97,45%']);
+        $this->put("/pro/catalog/offers/{$offer->id}", ['reviews_count' => 0, 'rating' => null] + $input)
+            ->assertSessionHasNoErrors();
+        $this->assertSame(0, $offer->fresh()->reviews_count);
+        $this->assertNull($offer->fresh()->rating);
+        $this->post($path, ['rating' => '5,01', 'seller_rating_percent' => 0, 'reviews_count' => -1,
+            'sales_count' => '2.5', 'checked_on' => '2999-01-01'] + $input)
+            ->assertSessionHasErrors(['rating', 'seller_rating', 'reviews_count', 'sales_count', 'checked_on']);
+    }
+
+    public function test_ozon_reviews_match_the_requested_article(): void
+    {
+        Http::fake(['www.ozon.ru/*' => Http::response(<<<'HTML'
+            <a href="/product/other-21911262595/reviews/">5 • 99 отзывов</a>
+            <a href="/product/switch-1911262595/reviews/?sort=score">4.8 • 3 162 отзыва</a>
+            HTML)]);
+        $this->actingAs(User::where('login', 'admin')->firstOrFail())
+            ->postJson('/pro/catalog/offers/preview', ['url' => 'https://www.ozon.ru/product/1911262595/'])
+            ->assertOk()->assertJson(['rating' => 4.8, 'reviews_count' => 3162]);
+    }
+
+    public function test_marketplace_text_distinguishes_reviews_ratings_and_store_orders(): void
+    {
+        $parser = new OfferParser;
+        $this->assertSame(['rating' => 4.9], $parser->marketplaceDetails('4,9 · 34 оценки'));
+        $this->assertSame(['reviews_count' => 123], $parser->marketplaceDetails('123 отзыва'));
+        $this->assertSame(['reviews_count' => 1234], $parser->marketplaceDetails('1 234 отзыва'));
+        $this->assertSame(['reviews_count' => 0], $parser->marketplaceDetails('Нет отзывов'));
+        $this->assertSame(['reviews_count' => 0], $parser->marketplaceDetails("Похожие товары\nОтзывы\nТовар пока без отзывов"));
+        $this->assertSame(['seller_rating' => 4.8, 'seller_rating_percent' => 0],
+            $parser->marketplaceDetails("4,8\nРейтинг продавца\nЗадать вопрос"));
+        $this->assertSame(['rating' => 4.8, 'reviews_count' => 3162, 'seller' => 'NEYROSYNC',
+            'seller_rating' => 4.8, 'seller_rating_percent' => 0],
+            $parser->marketplaceDetails("4.8 • 3 162 отзыва\nМагазин\n555 подписчиков\nNEYROSYNC\nПерейти\n4.8"));
+        $this->assertSame(['rating' => 4.8, 'reviews_count' => 125, 'sales_count' => 3041,
+            'seller_rating' => 97.38, 'seller_rating_percent' => 1],
+            $parser->marketplaceDetails("4,8 ★ · 125 отзывов\n3 041 купили\n97,38% рейтинг продавца"));
+        $this->assertSame(['seller' => 'Свет', 'seller_rating' => 4.7, 'seller_rating_percent' => 0],
+            $parser->marketplaceDetails("Магазин\n75 подписчиков\nС\nСвет\nПерейти\n4.7\nЗаказы\n300"));
     }
 
     public function test_offer_preview_limits_redirects_and_accepts_pasted_text(): void
@@ -136,6 +359,46 @@ class CatalogTest extends TestCase
         $offer['model']['id'] = $other->id;
         $offer['model']['title'] = $other->title;
         $this->postJson('/pro/catalog/dev/ozon/'.$other->id, $offer)->assertJsonPath('created', true);
+    }
+
+    public function test_preview_preserves_open_delivery_bounds(): void
+    {
+        $parser = app(OfferParser::class);
+        foreach (['от 3 дней' => [3, null], 'до 5 дней' => [null, 5], 'от 2 до 4 дней' => [2, 4]] as $text => $bounds) {
+            $data = $parser->preview('https://ozon.ru/product/1/', 'Доставка '.$text);
+            $this->assertSame($bounds, [$data['delivery_from'], $data['delivery_to']]);
+        }
+    }
+
+    public function test_ozon_update_preserves_unknown_fields_and_guards_against_stale_data(): void
+    {
+        $this->actingAs(User::where('login', 'admin')->firstOrFail());
+        $category = CatalogCategory::create(['title' => 'Свет']);
+        $model = $category->models()->create(['title' => 'Лампа', 'protocol' => 'zigbee']);
+        $url = 'https://ozon.ru/product/lamp-123/?color=white';
+        $offer = $model->offers()->create(['url' => $url, 'seller' => 'Лампы', 'price' => '100', 'rating' => 4.8,
+            'delivery_from' => 2, 'delivery_to' => 3, 'checked_on' => '2025-01-01']);
+        $base = '/pro/catalog/dev/ozon';
+        $this->getJson($base.'?sku=123&check=1')->assertExactJson(['exists' => true]);
+        $this->getJson($base.'?sku=23&check=1')->assertExactJson(['exists' => false]);
+        $catalog = $this->getJson($base.'?sku=123')->assertJsonPath('matches.0.id', $offer->id);
+        $path = $base.'/'.$model->id;
+        $data = ['model' => $catalog->json('models.0'), 'offer_id' => $offer->id, 'verified' => false,
+            'revision' => $catalog->json('matches.0.revision'), 'price' => '110', 'url' => 'https://www.ozon.ru/product/123/'];
+        $this->postJson($path, ['seller' => 'Другой'] + $data)->assertConflict();
+        $this->postJson($path, ['url' => 'https://ozon.ru/product/124/'] + $data)->assertConflict();
+        $this->postJson($path, ['rating' => null] + $data)->assertOk()->assertJsonPath('updated', true);
+        $offer->refresh();
+        $this->assertSame('2025-01-01', $offer->checked_on->toDateString());
+        $this->assertSame([$url, '110.00', '4.80', 2, 3], [$offer->url, $offer->price, $offer->rating, $offer->delivery_from, $offer->delivery_to]);
+        $this->postJson($path, $data)->assertConflict();
+        $data['revision'] = $this->getJson($base.'?sku=123')->json('matches.0.revision');
+        $this->postJson($path, ['verified' => true] + $data)->assertUnprocessable();
+        $this->postJson($path, ['verified' => true, 'delivery_from' => 4, 'delivery_to' => null] + $data)->assertOk();
+        $offer->refresh();
+        $this->assertSame(now('Europe/Moscow')->toDateString(), $offer->checked_on->toDateString());
+        $this->assertSame([4, null], [$offer->delivery_from, $offer->delivery_to]);
+        $this->assertDatabaseCount('device_offers', 1);
     }
 
     public function test_agent_appends_once_and_panel_receives_collapsed_row(): void
@@ -232,7 +495,7 @@ class CatalogTest extends TestCase
             ->assertDontSee('Через агента')
             ->assertSee('data-offers data-model-id="'.$model->id.'"', false)
             ->assertSee('model='.$model->id.'#offers', false)
-            ->assertSeeInOrder(['Лампы', 'Aqara T1', 'Zigbee', 'Озон', '1 990,50 ₽', 'с 2 по 5 дн.', 'wildberries.ru']);
+            ->assertSeeInOrder(['Лампы', 'Aqara T1', 'logos/zigbee.svg', 'Zigbee', 'logos/ozon.svg', '1 990,50 ₽', 'с 2 по 5 дн.', 'logos/wb.svg', 'wildberries.ru']);
 
         $offer = DeviceOffer::where('shop', 'ozon')->firstOrFail();
         $this->actingAs($admin)->put("/pro/catalog/offers/{$offer->id}", [
@@ -426,9 +689,9 @@ class CatalogTest extends TestCase
     public function test_panel_and_data_permissions_are_checked(): void
     {
         $role = Role::create(['title' => 'Каталог-наблюдатель']);
-        $open = \App\Models\Action::whereHas('type', fn ($q) => $q->where('name', 'ui_panels'))
+        $open = Action::whereHas('type', fn ($q) => $q->where('name', 'ui_panels'))
             ->where('name', 'open')->firstOrFail();
-        $catalogRead = \App\Models\Action::whereHas('type', fn ($q) => $q->where('name', 'catalog'))
+        $catalogRead = Action::whereHas('type', fn ($q) => $q->where('name', 'catalog'))
             ->where('name', 'read')->firstOrFail();
         $catalogPanel = Resource::where('object_key', 'catalog')->firstOrFail();
 
@@ -439,7 +702,7 @@ class CatalogTest extends TestCase
         $this->actingAs($user)->get('/pro/catalog')->assertForbidden();
 
         // Право на данные без панели — всё ещё 403.
-        \App\Models\RolePermission::create([
+        RolePermission::create([
             'role_id' => $role->id,
             'resource_type_id' => $catalogRead->resource_type_id,
             'resource_id' => null,
@@ -448,7 +711,7 @@ class CatalogTest extends TestCase
         $this->actingAs($user)->get('/pro/catalog')->assertForbidden();
 
         // Панель + чтение — просмотр открыт, изменения запрещены.
-        \App\Models\RolePermission::create([
+        RolePermission::create([
             'role_id' => $role->id,
             'resource_type_id' => $open->resource_type_id,
             'resource_id' => $catalogPanel->id,

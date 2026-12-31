@@ -1,0 +1,32 @@
+.am-demo {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-width: 285px;
+    height: 100dvh;
+    margin: 0;
+    background: #e9eee8;
+    color: #263d3b;
+    font: 14px/1.45 system-ui, sans-serif;
+}
+.am-demo-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; gap: 8px; }
+.am-demo-header h1 { margin: 0; font-size: clamp(17px, 3vw, 23px); font-weight: 650; letter-spacing: -0.02em; }
+.am-demo-actions { display: flex; gap: 6px; }
+.am-demo-actions button {
+    padding: 6px 10px;
+    color: #253738;
+    background: #fcfbf6;
+    border: 1px solid #b9c9bf;
+    border-radius: 6px;
+    cursor: pointer;
+    font: inherit;
+}
+.am-demo-actions button:hover { background: #dce8df; }
+#map-workspace { margin: 0 12px 10px; min-height: 0; }
+.am-demo-panel { height: 100%; }
+#map-pick-result { padding: 0 18px 9px; }
+#map-pick-result:empty { display: none; }
+@media (width < 480px) {
+    .am-demo-header { padding: 7px 8px; }
+    .am-demo-actions button { padding: 4px 6px; }
+    #map-workspace { margin: 0 4px 4px; }
+}

@@ -59,7 +59,7 @@
             <form method="post" action="{{ route('pro.users.destroy', $user) }}" style="margin-top: 16px;">
                 @csrf
                 @method('delete')
-                <button class="btn btn-danger" type="submit">Отключить</button>
+                <button class="btn service-action btn-danger" type="submit" title="Отключить пользователя" aria-label="Отключить пользователя"><i data-lucide="user-x"></i></button>
             </form>
         @endif
     </div>

@@ -2,18 +2,16 @@
 
 namespace App\Models;
 
+use App\Services\MarketplaceDirectory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class DeviceOffer extends Model
 {
-    public const SHOPS = [
-        'ozon' => 'Озон',
-        'wb' => 'ВБ',
-        'aliexpress' => 'АлиЭкспресс',
+    protected $fillable = [
+        'device_model_id', 'shop', 'price', 'delivery_from', 'delivery_to', 'url', 'sort_order',
+        'rating', 'reviews_count', 'sales_count', 'seller', 'seller_rating', 'seller_rating_percent', 'checked_on',
     ];
-
-    protected $fillable = ['device_model_id', 'shop', 'price', 'delivery_from', 'delivery_to', 'url', 'sort_order'];
 
     protected function casts(): array
     {
@@ -21,6 +19,12 @@ class DeviceOffer extends Model
             'price' => 'decimal:2',
             'delivery_from' => 'integer',
             'delivery_to' => 'integer',
+            'rating' => 'decimal:2',
+            'seller_rating' => 'decimal:2',
+            'seller_rating_percent' => 'boolean',
+            'checked_on' => 'date',
+            'reviews_count' => 'integer',
+            'sales_count' => 'integer',
         ];
     }
 
@@ -29,14 +33,35 @@ class DeviceOffer extends Model
         return $this->belongsTo(DeviceModel::class, 'device_model_id');
     }
 
+    public function marketplace(): ?string
+    {
+        $directory = app(MarketplaceDirectory::class);
+        if ($directory->entries->has($this->shop)) {
+            return $this->shop;
+        }
+
+        return $directory->codeForUrl($this->url);
+    }
+
     public function shopLabel(): ?string
     {
-        return $this->shop ? (self::SHOPS[$this->shop] ?? null) : null;
+        return $this->shop ? app(MarketplaceDirectory::class)->label($this->shop, short: true) : null;
     }
 
     public function label(): string
     {
         return $this->shopLabel() ?: (parse_url($this->url, PHP_URL_HOST) ?: 'ссылка');
+    }
+
+    public static function ratingLabel(?string $rating, bool $percent = false): string
+    {
+        if ($rating === null) {
+            return '—';
+        }
+
+        $value = number_format((float) $rating, 2, ',', '');
+
+        return rtrim(rtrim($value, '0'), ',').($percent ? '%' : ' ★');
     }
 
     public function deliveryLabel(): ?string

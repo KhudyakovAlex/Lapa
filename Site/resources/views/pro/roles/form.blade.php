@@ -6,7 +6,7 @@
     <h1>{{ $role->exists ? 'Роль «'.$role->title.'»' : 'Новая роль' }}</h1>
     @php $canUpdate = auth()->user()->hasPermission('roles', 'update'); @endphp
     <div class="card">
-        <fieldset @disabled(! $canUpdate)>
+        <fieldset>
         <form method="post" action="{{ $role->exists ? route('pro.roles.update', $role) : route('pro.roles.store') }}">
             @csrf
             @if ($role->exists)
@@ -19,7 +19,7 @@
             <div class="field">
                 <label for="role-title">Название</label>
                 <input id="role-title" name="title" type="text" value="{{ old('title', $role->title) }}"
-                    @disabled($role->is_system)>
+                    @disabled(! $canUpdate || $role->is_system)>
             </div>
 
             @if ($role->is_system)
@@ -39,7 +39,7 @@
             <form method="post" action="{{ route('pro.roles.destroy', $role) }}" style="margin-top: 16px;" onsubmit="return confirm('Удалить роль?')">
                 @csrf
                 @method('delete')
-                <button class="btn btn-danger" type="submit">Удалить роль</button>
+                <button class="btn service-action btn-danger" type="submit" title="Удалить роль" aria-label="Удалить роль"><i data-lucide="trash-2"></i></button>
             </form>
         @endif
     </div>

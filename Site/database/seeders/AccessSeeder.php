@@ -15,6 +15,17 @@ class AccessSeeder extends Seeder
     public function run(): void
     {
         $types = [
+            'orders' => ['title' => 'Заказы', 'actions' => [
+                'read' => 'Просмотр', 'update' => 'Изменение', 'all' => 'Просмотр всех заказов',
+            ]],
+            'directories' => ['title' => 'Справочники', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
+            'marketplaces' => ['title' => 'Мои маркетплейсы', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
+            'warehouses' => ['title' => 'Склады', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
+            'employees' => ['title' => 'Сотрудники', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
+            'instances' => ['title' => 'Экземпляры устройств', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
+            'hub-models' => ['title' => 'Модели хабов', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
+            'hubs' => ['title' => 'Хабы', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
+            'kits' => ['title' => 'Комплекты', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
             'users' => ['title' => 'Пользователи', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
             'roles' => ['title' => 'Роли', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
             'catalog' => ['title' => 'Каталог устройств', 'actions' => ['read' => 'Просмотр', 'update' => 'Изменение']],
@@ -56,6 +67,17 @@ class AccessSeeder extends Seeder
         $role = Role::where('is_system', true)->first() ?? Role::create(['title' => 'Администратор', 'is_system' => true]);
 
         $panels = [
+            'orders' => 'Заказы',
+            'protocols' => 'Протоколы',
+            'marketplace-directory' => 'Маркетплейсы',
+            'hub-models' => 'Модели хабов',
+            'firmware-versions' => 'Версии прошивки',
+            'marketplaces' => 'Мои маркетплейсы',
+            'warehouses' => 'Склады',
+            'employees' => 'Сотрудники',
+            'instances' => 'Экземпляры устройств',
+            'hubs' => 'Хабы',
+            'kits' => 'Комплекты',
             'users' => 'Пользователи',
             'roles' => 'Роли',
             'catalog' => 'Каталог устройств',

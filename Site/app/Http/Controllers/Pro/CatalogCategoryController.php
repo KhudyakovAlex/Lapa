@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Pro;
 use App\Http\Controllers\Controller;
 use App\Models\CatalogCategory;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class CatalogCategoryController extends Controller
 {
@@ -23,7 +24,7 @@ class CatalogCategoryController extends Controller
     {
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
-            'parent_id' => ['nullable', 'integer', 'exists:catalog_categories,id'],
+            'parent_id' => ['nullable', 'integer', Rule::exists('catalog_categories', 'id')->whereNull('hub_part_key')],
         ]);
         $data['sort_order'] = $this->nextSortOrder($data['parent_id'] ?? null);
 
@@ -34,6 +35,7 @@ class CatalogCategoryController extends Controller
 
     public function edit(CatalogCategory $category)
     {
+        abort_if($category->hub_part_key, 403);
         $all = CatalogCategory::orderBy('sort_order')->orderBy('id')->get();
         $excluded = $category->descendantIds($all);
         $options = $this->options($all->reject(fn ($item) => in_array($item->id, $excluded, true))->values());
@@ -47,9 +49,10 @@ class CatalogCategoryController extends Controller
 
     public function update(Request $request, CatalogCategory $category)
     {
+        abort_if($category->hub_part_key, 403);
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
-            'parent_id' => ['nullable', 'integer', 'exists:catalog_categories,id'],
+            'parent_id' => ['nullable', 'integer', Rule::exists('catalog_categories', 'id')->whereNull('hub_part_key')],
         ]);
 
         if (! empty($data['parent_id'])) {
@@ -86,6 +89,7 @@ class CatalogCategoryController extends Controller
 
     public function destroy(CatalogCategory $category)
     {
+        abort_if($category->hub_part_key, 403);
         if ($category->children()->exists() || $category->models()->exists()) {
             return back()->with('error', 'Нельзя удалить непустую категорию.');
         }
@@ -129,7 +133,7 @@ class CatalogCategoryController extends Controller
     {
         $options = [];
         $level = $parentId === null
-            ? $categories->whereNull('parent_id')
+            ? $categories->whereNull('parent_id')->whereNull('hub_part_key')
             : $categories->where('parent_id', $parentId);
         foreach ($level as $category) {
             $options[] = ['id' => $category->id, 'label' => str_repeat('— ', $depth).$category->title];

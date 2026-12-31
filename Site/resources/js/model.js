@@ -1,3 +1,5 @@
+import { createElement as createIcon, X } from 'lucide';
+
 export function bindModel(root) {
 
     (function () {
@@ -19,9 +21,10 @@ export function bindModel(root) {
                 img.onload = () => URL.revokeObjectURL(img.src);
                 var btn = document.createElement('button');
                 btn.type = 'button';
-                btn.className = 'btn btn-danger';
-                btn.textContent = '×';
-                btn.title = 'Убрать';
+                btn.className = 'btn service-action btn-danger';
+                btn.title = 'Убрать фото';
+                btn.setAttribute('aria-label', btn.title);
+                btn.append(createIcon(X, { 'aria-hidden': 'true' }));
                 btn.onclick = function () {
                     pending.splice(index, 1);
                     sync();
