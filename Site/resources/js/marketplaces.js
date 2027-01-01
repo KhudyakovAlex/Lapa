@@ -1,22 +1,6 @@
 import { bindPurchases } from './purchases';
 import { bindPurchaseUnits } from './purchase-units';
-
-export function checkAccount(section, expected, sync = false, tracking = {}) {
-    return new Promise(resolve => {
-        const id = crypto.randomUUID();
-        const timer = setTimeout(() => finish({ error: 'Нет ответа расширения. Проверьте вход и обновите Pro.' }), sync || tracking.targets ? 150000 : 20000);
-        function finish(result) {
-            clearTimeout(timer);
-            section.removeEventListener('lapa:account-result', receive);
-            resolve(result);
-        }
-        function receive(event) {
-            if (event.detail.id === id) finish(event.detail);
-        }
-        section.addEventListener('lapa:account-result', receive);
-        section.dispatchEvent(new CustomEvent('lapa:check-account', { bubbles: true, detail: { id, expected, sync, ...tracking } }));
-    });
-}
+import { checkAccount } from './market-api.js';
 
 export function bindMarketplaces(pane, tracker) {
     bindPurchaseUnits(pane);

@@ -1,7 +1,7 @@
 import { Popup } from 'maplibre-gl';
 import { regionAreaLayer, regionalOverviewZoom } from './style';
 
-export function installRegionNavigation(map) {
+export function installRegionNavigation(map, contains) {
     const canvas = map.getCanvas();
     const popup = new Popup({
         className: 'am-region-hint', closeButton: false, closeOnClick: false, focusAfterOpen: false, offset: 12,
@@ -24,6 +24,7 @@ export function installRegionNavigation(map) {
 
     map.on('mousemove', regionAreaLayer, ({ features, lngLat }) => {
         if (map.isMoving() || regionZoom !== undefined || map.getZoom() >= regionalOverviewZoom) return;
+        if (contains && !contains(lngLat.toArray())) return clear();
         const region = features[0];
         if (region.id !== active?.id) {
             clear();
@@ -41,8 +42,9 @@ export function installRegionNavigation(map) {
     map.on('zoomend', () => {
         if (regionZoom !== undefined && map.getZoom() + 1e-6 < regionZoom) reset();
     });
-    map.on('click', regionAreaLayer, ({ features, originalEvent }) => {
+    map.on('click', regionAreaLayer, ({ features, originalEvent, lngLat }) => {
         if (map.isMoving() || originalEvent.target.closest('.maplibregl-marker')) return;
+        if (contains && !contains(lngLat.toArray())) return;
         const bounds = JSON.parse(features[0].properties.bounds);
         const padding = Math.min(32, Math.floor(Math.min(canvas.clientWidth, canvas.clientHeight) / 8));
         const camera = map.cameraForBounds(bounds, { padding, maxZoom: 11 });

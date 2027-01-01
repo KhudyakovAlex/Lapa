@@ -25,19 +25,29 @@ class DeviceInstanceController extends Controller
 
     public function index(Request $request)
     {
-        $instances = DeviceInstance::with(['model:id,title,archived_at,category_id', 'model.category:id,title,hub_part_key', 'hubs:id,title'])
+        $instances = DeviceInstance::select([
+            'id', 'device_model_id', 'status', 'warehouse_id', 'photo', 'serial', 'ieee',
+            'tracking', 'supplier', 'location', 'purchase_order', 'unit_cost',
+        ])->with(['hubs:id,title', 'firstReceipt:id,device_instance_id,occurred_on,created_at'])
             ->withCount(['issues as open_issues' => fn ($q) => $q->where('status', '!=', 'resolved')])
-            ->with(['firstReceipt', 'warehouse:id,title'])
             ->latest('id')->get();
+        // Используем одни и те же справочники для строк и фильтров.
+        $models = DeviceModel::with('category:id,title,hub_part_key')
+            ->orderBy('title')->get(['id', 'category_id', 'title', 'archived_at'])->keyBy('id');
+        $warehouses = Warehouse::choices($request->user())?->keyBy('id');
+        foreach ($instances as $item) {
+            $item->setRelation('model', $models->get($item->device_model_id));
+            $item->setRelation('warehouse', $warehouses?->get($item->warehouse_id));
+        }
         $disk = Storage::disk('local');
         $photoUrls = $instances->filter(fn ($item) => $item->photo && $disk->exists($item->photo))
             ->mapWithKeys(fn ($item) => [$item->id => route('pro.instances.photo', $item)]);
 
-        return view('pro.instances.index', [
+        return view($request->header('X-Pro-Panel') === 'mobile' ? 'pro.mobile.stock' : 'pro.instances.index', [
             'instances' => $instances,
-            'warehouses' => Warehouse::choices($request->user()),
+            'warehouses' => $warehouses,
             'photoUrls' => $photoUrls,
-            'models' => DeviceModel::orderBy('title')->get(['id', 'title', 'archived_at']),
+            'models' => $models,
             'selected' => $request->integer('model'),
         ]);
     }
@@ -98,6 +108,12 @@ class DeviceInstanceController extends Controller
             'ieee' => ['nullable', Rule::prohibitedIf($quantity > 1), 'regex:/^[A-F0-9]{16}$/D',
                 Rule::unique('device_instances')->ignore($instance?->id)],
             'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:4096'],
+        ], [
+            'ieee.regex' => 'Укажите 16 шестнадцатеричных цифр IEEE-адреса.',
+            'ieee.unique' => 'Экземпляр с таким IEEE-адресом уже есть.',
+            'photo.max' => 'Размер фото не должен превышать 4 МБ.',
+            'photo.image' => 'Выберите изображение JPG, PNG или WebP.',
+            'photo.mimes' => 'Для фото подходят JPG, PNG и WebP.',
         ]);
         unset($data['photo'], $data['occurred_on']);
 

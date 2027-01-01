@@ -5,7 +5,7 @@ services:
       context: .
       dockerfile: docker/php/Dockerfile
     # -R нужен только в локальном dev: php-fpm работает от root из-за прав bind-mount Windows.
-    command: ["php-fpm", "-R"]
+    command: ["sh", "docker/php/start-dev.sh"]
     volumes:
       - .:/var/www/html
       # Частые обращения к файлам библиотек не должны пересекать границу Windows и Docker.

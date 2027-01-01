@@ -10,6 +10,7 @@ use App\Models\HubModel;
 use App\Models\Order;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\ProHistory;
 use Database\Seeders\AccessSeeder;
 use Database\Seeders\HubPartSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -80,6 +81,52 @@ class ProWorkflowTest extends TestCase
         $this->assertNull($order->refresh()->visit_from);
         $this->worker->update(['user_id' => User::factory()->create(['status' => 'active'])->id]);
         $this->post('/pro/orders', $this->order)->assertSessionHasErrors('employee_id');
+    }
+
+    public function test_visit_change_is_atomic_and_keeps_the_previous_time_in_history(): void
+    {
+        $visit = ['visit_from' => '2027-01-01T10:00', 'visit_to' => '2027-01-01T11:00'];
+        $this->post('/pro/orders', $visit + $this->order)->assertSessionHasNoErrors();
+        $order = Order::sole();
+        $url = route('pro.orders.update', $order);
+        $later = ['visit_from' => '2027-01-01T14:00', 'visit_to' => '2027-01-01T15:00'] + $this->order;
+        $this->put($url, $later)->assertSessionHasErrors('reason');
+        $this->assertSame(1, $order->refresh()->revision);
+        $this->assertSame('10:00', $order->visit_from->format('H:i'));
+        $this->assertSame(1, ProHistory::query($order)->count());
+
+        $this->put($url, ['reason' => 'По просьбе клиента'] + $later)->assertSessionHasNoErrors();
+        $this->assertSame(2, $order->refresh()->revision);
+        $details = json_decode(ProHistory::query($order)->latest('id')->value('details'), true);
+        $this->assertSame('01.01.2027 10:00 – 11:00', $details['Прежний визит']);
+        $this->assertSame('По просьбе клиента', $details['Причина']);
+        $this->put($url, $visit + $this->order)->assertSessionHasErrors('revision');
+        $this->assertSame('14:00', $order->refresh()->visit_from->format('H:i'));
+        $this->assertSame(2, ProHistory::query($order)->count());
+    }
+
+    public function test_manager_and_worker_share_the_same_handover_checks(): void
+    {
+        [$hub, , $kit] = $this->assembly();
+        $lamp = $this->lamp();
+        $this->post("/pro/kits/$kit->id/instances", ['device_instance_id' => $lamp->id])->assertSessionHasNoErrors();
+        $fields = ['kind' => 'kit', 'kit_id' => $kit->id] + $this->order;
+        $this->post('/pro/orders', $fields)->assertSessionHasNoErrors();
+        $order = Order::sole();
+        $url = route('pro.orders.update', $order);
+        $this->put($url, ['status' => 'in_progress'] + $fields)->assertSessionHasNoErrors();
+        $finish = ['status' => 'completed', 'revision' => 2];
+        $this->put($url, $finish + $fields)->assertSessionHasErrors('kit_id');
+        $this->put($url.'/status', $finish)->assertSessionHasErrors('kit_id');
+        $this->assertSame(2, $order->refresh()->revision);
+        $this->assertSame('stored', $lamp->refresh()->status);
+        $this->assertSame($hub->id, $order->reserved_hub_id);
+        $this->assertNull($order->handover);
+        $this->put($url, ['handover' => 1] + $finish + $fields)->assertSessionHasNoErrors();
+        $this->assertSame([$lamp->id], $order->refresh()->handover['units']);
+        $this->put($url.'/status', ['handover' => 1] + $finish)->assertSessionHasErrors('revision');
+        $this->assertSame(3, $order->refresh()->revision);
+        $this->assertSame(3, ProHistory::query($order)->count());
     }
 
     public function test_kit_reservation_issue_and_return_keep_part_attached(): void

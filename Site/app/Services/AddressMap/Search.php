@@ -16,7 +16,12 @@ class Search
 
     public function ready(string $version): bool
     {
-        return $this->db->table('releases')->where('version', $version)->whereNotNull('ready_at')->exists();
+        return $this->releaseDigest($version) !== null;
+    }
+
+    public function releaseDigest(string $version): ?string
+    {
+        return $this->db->table('releases')->where('version', $version)->whereNotNull('ready_at')->value('digest');
     }
 
     public function suggest(string $version, string $query, ?string $region): array
@@ -64,8 +69,16 @@ class Search
         $rows = $this->db->table('addresses')->whereIntegerInRaw('id', $ids->all())
             ->get(['id', 'key', 'label', 'source'])->keyBy('id');
 
-        return $ids->filter(fn ($id) => $rows->has($id))->map(function ($id) use ($rows) {
+        // Для выбора в редакторе нужна только однозначная точка. Контуры здесь не читаем.
+        $points = $this->db->table('links')->where('links.version', $version)
+            ->whereIntegerInRaw('address', $ids->all())
+            ->join('features', 'features.id', '=', 'links.feature')
+            ->get(['address', 'longitude', 'latitude'])->groupBy('address');
+
+        return $ids->filter(fn ($id) => $rows->has($id))->map(function ($id) use ($rows, $points) {
             $row = $rows->get($id);
+            $matches = $points->get($id);
+            $row->point = $matches?->count() === 1 ? [$matches[0]->longitude, $matches[0]->latitude] : null;
             unset($row->id);
 
             return $row;

@@ -31,14 +31,15 @@ class Order extends Model
     public function minimum(): string
     {
         $works = $this->works ?: self::DEFAULT_WORKS[$this->customer_path];
-        if (in_array('setup', $works, true)) {
-            return 'engineer';
-        }
-        if ($this->customer_path === 'installation' || in_array('electrical', $works, true)) {
-            return 'electrician';
+        $minimum = $this->customer_path === 'installation' ? 'electrician' : 'courier';
+        foreach ($works as $work) {
+            $type = self::WORKS[$work][1];
+            if (Employee::LEVELS[$type] > Employee::LEVELS[$minimum]) {
+                $minimum = $type;
+            }
         }
 
-        return 'courier';
+        return $minimum;
     }
 
     public function checkWorker(): void

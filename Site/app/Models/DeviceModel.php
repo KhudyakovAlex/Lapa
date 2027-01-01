@@ -61,6 +61,40 @@ class DeviceModel extends Model
         return $this->hasMany(DeviceOffer::class)->orderBy('sort_order')->orderBy('id');
     }
 
+    // Показатели независимы. При равной или неизвестной цене оставляем первую ссылку магазина.
+    public function offerSummary(): array
+    {
+        $minPrice = $minDays = $rating = $reviewCount = null;
+        $knownReviews = 0;
+        $links = $prices = [];
+        foreach ($this->offers as $offer) {
+            $price = $offer->price;
+            $days = $offer->delivery_from;
+            $stars = $offer->rating;
+            $reviews = $offer->reviews_count;
+            if ($price !== null && ($minPrice === null || $price < $minPrice)) {
+                $minPrice = $price;
+            }
+            if ($days !== null && ($minDays === null || $days < $minDays)) {
+                $minDays = $days;
+            }
+            if ($stars !== null && ($rating === null || $stars > $rating)) {
+                $rating = $stars;
+            }
+            if ($reviews !== null) {
+                $knownReviews++;
+                $reviewCount = ($reviewCount ?? 0) + $reviews;
+            }
+            $shop = $offer->marketplace();
+            if ($shop !== null && (! isset($links[$shop]) || ($price !== null && $price < $prices[$shop]))) {
+                $links[$shop] = $offer->url;
+                $prices[$shop] = $price ?? INF;
+            }
+        }
+
+        return compact('minPrice', 'minDays', 'rating', 'reviewCount', 'knownReviews', 'links');
+    }
+
     public function photos(): HasMany
     {
         return $this->hasMany(DevicePhoto::class)->orderBy('sort_order')->orderBy('id');

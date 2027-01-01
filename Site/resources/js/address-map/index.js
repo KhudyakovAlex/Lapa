@@ -4,9 +4,11 @@ import mapWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './map.css';
 import { installRegionNavigation } from './regions';
+import { countryContains } from './country';
+import { verticalCenter } from './overview';
 import { empty, houseNumberZoom, interactiveBuildings, layerAnchors, mapStyle, russiaView } from './style';
 import { openRelease } from './tiles';
-import { readCurrent, readJson } from './json';
+import { readCurrent, readJson, sharedRead } from './json';
 
 const reasons = { contour: 'Контур здания', point: 'Адресная точка', text: 'Положение дома неизвестно',
     ambiguous: 'Несколько объектов', none: 'Адрес не найден' };
@@ -104,6 +106,8 @@ export function mountAddressMap(root, options = {}) {
     let map;
     let canvasMap;
     let canvasStarting = false;
+    let countryMask;
+    let contains;
     let pins = options.pins ?? [];
     let markers = [];
 
@@ -111,9 +115,10 @@ export function mountAddressMap(root, options = {}) {
         pins = next;
         for (const marker of markers) marker.remove();
         markers = [];
-        if (canvasMap) canvasMap.setPins(pins);
+        const visible = contains ? pins.filter(pin => contains(pin.point)) : pins;
+        if (canvasMap) canvasMap.setPins(visible);
         else if (mapLoaded) {
-            markers = pins.map(({ point, element }) =>
+            markers = visible.map(({ point, element }) =>
                 new Marker({ element, anchor: 'bottom' }).setLngLat(point).addTo(map));
         }
     }
@@ -166,7 +171,13 @@ export function mountAddressMap(root, options = {}) {
             if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(value)) throw new Error('Выпуск не выбран.');
             return value;
         });
-        ready.then(value => openRelease(base, value, controller.signal)).then(value => {
+        const mask = options.countryMask && sharedRead(new URL(options.countryMask, location.href));
+        Promise.all([ready, mask]).then(([value, data]) => {
+            controller.signal.throwIfAborted();
+            countryMask = data;
+            contains = data && countryContains(data);
+            return openRelease(base, value, controller.signal);
+        }).then(value => {
             if (controller.signal.aborted) {
                 value.close();
                 return;
@@ -231,7 +242,7 @@ export function mountAddressMap(root, options = {}) {
         const style = mapStyle(release, {
             theme: options.theme, selection: !mapOnly, regionBoundaries: options.regionBoundaries,
             regionAreas: options.regionAreas,
-            countryOutline: options.countryOutline,
+            countryMask,
             regionalOverview: options.regionalOverview
                 ? `pmtiles://${new URL(options.regionalOverview, location.href).href}` : undefined,
         });
@@ -264,7 +275,7 @@ export function mountAddressMap(root, options = {}) {
             map.keyboard.disableRotation();
             updateOverviewLimit();
             map.setTransformConstrain(constrainOverview);
-            const resetRegionHover = options.regionAreas ? installRegionNavigation(map) : undefined;
+            const resetRegionHover = options.regionAreas ? installRegionNavigation(map, contains) : undefined;
             map.addControl(overviewControl(() => {
                 resetRegionHover?.();
                 map.easeTo({ ...overviewCamera, duration: 600 });
@@ -276,7 +287,6 @@ export function mountAddressMap(root, options = {}) {
             syncNumbers();
             map.on('zoomend', () => {
                 if (atOverview()) map.jumpTo(overviewCamera);
-                else syncOverviewPadding();
             });
         }
         show(pendingView);
@@ -305,7 +315,7 @@ export function mountAddressMap(root, options = {}) {
             const { mountCanvasMap } = await import('./canvas');
             lifetime.signal.throwIfAborted();
             const renderer = await mountCanvasMap(ui.canvas, release, style, {
-                signal: lifetime.signal, onView: view => emit('view', view),
+                signal: lifetime.signal, contains, onView: view => emit('view', view),
                 onPoint: !mapOnly && options.allowPoint ? (point, zoom) => {
                     if (zoom < 13) show({ center: point, zoom: 15 });
                     else choosePoint(...point);
@@ -339,26 +349,13 @@ export function mountAddressMap(root, options = {}) {
         const extentWidth = overviewBottomRight.x - overviewTopLeft.x;
         const zoom = Math.max(Math.log2(ui.canvas.clientWidth / (mercatorTileSize * extentWidth)), -2);
         const halfHeight = ui.canvas.clientHeight / (2 * mercatorTileSize * 2 ** zoom);
-        const bottomCenter = Math.max(0, overviewBottomRight.y - halfHeight);
+        const y = verticalCenter(overviewBottomRight.y, overviewBottomRight.y, overviewTopLeft.y,
+            halfHeight, ui.canvas.clientHeight > ui.canvas.clientWidth);
         overviewCamera = {
-            center: new MercatorCoordinate(overviewCenterX, bottomCenter).toLngLat(),
+            center: new MercatorCoordinate(overviewCenterX, y).toLngLat(),
             zoom,
-            padding: overviewPadding(zoom),
         };
         if (zoom !== map.getMinZoom()) map.setMinZoom(zoom);
-    }
-
-    function overviewPadding(zoom) {
-        const worldSize = mercatorTileSize * 2 ** zoom;
-        // Если центр обзора оказался бы севернее предела Web Mercator,
-        // сдвигаем вид вниз отступом, сохраняя привязку к нижнему краю.
-        return { top: Math.max(0, ui.canvas.clientHeight - 2 * worldSize * overviewBottomRight.y),
-            right: 0, bottom: 0, left: 0 };
-    }
-
-    function syncOverviewPadding() {
-        const padding = overviewPadding(map.getZoom());
-        if (map.getPadding().top !== padding.top) map.setPadding(padding);
     }
 
     function constrainOverview(center, requestedZoom) {
@@ -368,13 +365,10 @@ export function mountAddressMap(root, options = {}) {
         const point = MercatorCoordinate.fromLngLat(center);
         // Переводим долготу на ближайшую к центру обзора сторону меридиана.
         const x = point.x - Math.round(point.x - overviewCenterX);
-        const halfHeight = height / (2 * worldSize);
-        const bottomCenter = Math.max(0, overviewBottomRight.y - halfHeight);
-        const topCenter = Math.min(overviewTopLeft.y + halfHeight, bottomCenter);
         return {
             center: new MercatorCoordinate(
                 frameAxis(x, overviewTopLeft.x, overviewBottomRight.x, width / (2 * worldSize)),
-                Math.max(topCenter, Math.min(bottomCenter, point.y)),
+                verticalCenter(point.y, overviewBottomRight.y, overviewTopLeft.y, height / (2 * worldSize), height > width),
             ).toLngLat(),
             zoom,
         };
@@ -388,7 +382,6 @@ export function mountAddressMap(root, options = {}) {
         if (!mapOnly) return;
         updateOverviewLimit();
         if (wasOverview) map.jumpTo(overviewCamera);
-        else syncOverviewPadding();
     }
 
     // Вкладка может ещё загружаться или ждать первого ненулевого размера.
@@ -412,8 +405,8 @@ export function mountAddressMap(root, options = {}) {
     }
 
     function pointAt(x, y) {
-        if (canvasMap) return canvasMap.pointAt(x, y);
-        return mapLoaded ? coordinate(map.unproject([x, y])) : null;
+        const point = canvasMap ? canvasMap.pointAt(x, y) : mapLoaded ? coordinate(map.unproject([x, y])) : null;
+        return point && contains && !contains(point) ? null : point;
     }
 
     function viewport() {

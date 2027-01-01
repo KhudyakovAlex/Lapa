@@ -15,6 +15,12 @@ class ProAuth
         $user = $request->user();
 
         if (! $user) {
+            if ($request->header('X-Pro-Panel') === 'mobile') {
+                $request->session()->put('url.intended', route('pro.app'));
+
+                return redirect()->route('pro.login');
+            }
+
             return redirect()->guest(route('pro.login'));
         }
 

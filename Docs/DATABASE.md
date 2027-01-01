@@ -1,6 +1,6 @@
 # База данных сайта
 
-Схема локального MySQL 8.4 на 31.12.2026. Источники — [миграции](../Site/database/migrations), [модели Laravel](../Site/app/Models) и [маршруты Pro](../Site/routes/web.php). Из каталога `Site` состояние конкретной установки показывает `docker compose exec -T app php artisan migrate:status`.
+Схема локального MySQL 8.4 на 31.12.2026. Источники — [миграции](../Site/database/migrations), [модели Laravel](../Site/app/Models) и [маршруты Pro](../Site/routes/pro.php). Из каталога `Site` состояние конкретной установки показывает `docker compose exec -T app php artisan migrate:status`.
 
 ## Каталог и склад
 

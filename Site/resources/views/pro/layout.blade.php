@@ -5,6 +5,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
+    <meta name="theme-color" content="#111419">
+    <meta name="apple-mobile-web-app-title" content="Lapa Pro">
+    <link rel="manifest" href="{{ route('pro.manifest') }}">
+    <link rel="apple-touch-icon" href="/build/pro/icon-180.png">
     <title>@yield('title', 'Lapa Pro')</title>
     <style>
         * { box-sizing: border-box; }
@@ -63,16 +67,27 @@
         .models-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
         .model-card-title { font-size: 15px; margin: 0 0 8px; }
         .models-table td { vertical-align: middle; }
+        @media (max-width: 760px), (display-mode: standalone) {
+            main[data-route="pro.login"] { padding: 8px 18px; }
+            main[data-route="pro.login"] .card { padding: 22px; border-radius: 18px; }
+            main[data-route="pro.login"] h1 { font-size: 23px; margin-bottom: 20px; }
+            main[data-route="pro.login"] :is(input, button) { font-size: 16px; width: 100%; min-height: 46px; border-radius: 10px; margin: 4px 0 10px; }
+            body:has(main[data-route="pro.login"]) { background: #111419; }
+        }
     </style>
     @auth
         @unless (app()->runningUnitTests())
-            @vite('resources/js/pro.js')
+            @vite(request()->routeIs('pro.app') ? 'resources/js/pro-mobile.js' : 'resources/js/pro.js')
         @endunless
     @endauth
 </head>
-<body>
+<body @if(request()->routeIs('pro.app')) class="mobile" @endif>
 @auth
-    @include('pro.workspace')
+    @if (request()->routeIs('pro.app'))
+        @include('pro.mobile.shell')
+    @else
+        @include('pro.workspace')
+    @endif
 @endauth
 @endunless
 <main data-route="{{ request()->route()->getName() }}">
@@ -85,6 +100,15 @@
     @yield('content')
 </main>
 @unless (request()->header('X-Pro-Panel'))
+<script>
+    if (window.isSecureContext && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/pro/sw.js').catch(error => console.warn('Lapa Pro PWA', error));
+    }
+    if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) {
+        const standalone = document.querySelector('#standalone-login');
+        if (standalone) standalone.disabled = false;
+    }
+</script>
 </body>
 </html>
 @endunless

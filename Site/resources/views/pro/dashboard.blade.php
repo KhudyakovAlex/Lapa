@@ -3,6 +3,9 @@
 @section('title', 'Сводка — Lapa Pro')
 
 @section('content')
+    @isset($layouts)
+        <script type="application/json" id="initial-layouts">{!! \Illuminate\Support\Js::encode($layouts) !!}</script>
+    @endisset
     <h1>Сводка</h1>
     <div class="card">
         <p>Служебный раздел Lapa Pro. Вы вошли как <strong>{{ auth()->user()->login }}</strong>.</p>

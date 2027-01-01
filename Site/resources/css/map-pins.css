@@ -1,0 +1,42 @@
+[data-pin-type="warehouse"] { --pin-color:#ff935c; }
+[data-pin-type="order"] { --pin-color:#ef9cfa; }
+[data-pin-type="order-history"] { --pin-color:#abb3c6; }
+[data-pin-type="courier"] { --pin-color:#55dfaa; }
+[data-pin-type="electrician"] { --pin-color:#ffd653; }
+[data-pin-type="engineer"] { --pin-color:#80bcff; }
+/* Масштабируем только контуры. Позицию и transform метки задаёт движок карты. */
+:is(.pane,.mobile) [data-pro-map] .object-pin {
+    --pin-scale:calc(2 / 3); --pin-height:50px;
+    display:block; isolation:isolate; box-sizing:border-box;
+    width:calc(40px * var(--pin-scale)); height:calc(var(--pin-height) * var(--pin-scale));
+    margin:0; padding:0; border:0; text-align:center; text-decoration:none;
+    color:#111b26; font:750 11px/26px "Segoe UI",sans-serif; font-variant-numeric:tabular-nums;
+    filter:drop-shadow(0 1px 2px #0009); cursor:pointer;
+}
+:is(.pane,.mobile) [data-pro-map] .am-house-numbers .object-pin { translate:0 -10px; }
+:is(.pane,.mobile) [data-pro-map] .object-pin::before,
+:is(.pane,.mobile) [data-pro-map] .object-pin::after {
+    content:""; position:absolute; top:0; left:0; z-index:-1;
+    width:40px; height:var(--pin-height); scale:var(--pin-scale); transform-origin:0 0;
+    clip-path:path("M20 50 C17 45 0 32 0 20 A20 20 0 1 1 40 20 C40 32 23 45 20 50 Z");
+    background:#fff;
+}
+:is(.pane,.mobile) [data-pro-map] .object-pin::after {
+    background:var(--pin-color,#ddd); transform:translate(2px,2px) scale(.9);
+}
+:is(.pane,.mobile) [data-pro-map] .object-pin[data-pin-type="warehouse"] {
+    --pin-height:56px;
+}
+:is(.pane,.mobile) [data-pro-map] .object-pin[data-pin-type="warehouse"]::before {
+    clip-path:path("M0 0 H40 V40 H30 L20 56 L10 40 H0 Z");
+}
+:is(.pane,.mobile) [data-pro-map] .object-pin[data-pin-type="warehouse"]::after {
+    clip-path:path("M2 2 H38 V38 H29 L20 52 L11 38 H2 Z");
+    transform:none;
+}
+:is(.pane,.mobile) [data-pro-map] a.object-pin:is(:hover,:focus-visible) {
+    z-index:2; color:#111b26; text-decoration:none; filter:drop-shadow(0 1px 5px #000) brightness(1.12);
+}
+:is(.pane,.mobile) [data-pro-map] .object-preview { pointer-events:none; }
+:is(.pane,.mobile) [data-pro-map] .object-preview::before { background:#28303a; }
+:is(.pane,.mobile) [data-pro-map] .object-preview::after { outline:2px dashed white; outline-offset:-5px; }

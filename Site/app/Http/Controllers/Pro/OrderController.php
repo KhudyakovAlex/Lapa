@@ -8,12 +8,10 @@ use App\Models\Kit;
 use App\Models\Order;
 use App\Models\Warehouse;
 use App\Services\AddressMap\AddressSelection;
-use App\Services\KitDelivery;
+use App\Services\OrderWorkflow;
 use App\Services\ProAccess;
-use App\Services\ProHistory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -112,100 +110,29 @@ class OrderController extends Controller
         if (array_key_exists('kit_id', $fields) && $fields['kit_id'] != $order->kit_id) {
             abort_unless($request->user()->hasPanel('kits') && $request->user()->hasPermission('kits', 'read'), 403);
         }
-        DB::transaction(function () use (&$order, $fields, $address, $data, $request) {
-            if ($order->exists) {
-                $order = Order::lockForUpdate()->findOrFail($order->id);
-                $this->version($order, $request);
-            }
-            $previous = $order->status ?? 'new';
-            $before = $order->employee_id;
-            $priorVisit = $order->visit_from?->format('d.m.Y H:i').' – '.$order->visit_to?->format('H:i');
-            $order->fill($fields + $address);
-            if ($order->visit_from && $order->visit_to && $order->visit_to <= $order->visit_from) {
-                throw ValidationException::withMessages(['visit_to' => 'Окончание выезда должно быть позже начала.']);
-            }
-            $order->required_type = $order->minimum();
-            $exception = in_array($previous, ['completed', 'cancelled'], true)
-                || ($previous !== $order->status && ! in_array([$previous, $order->status], [['new', 'in_progress'], ['in_progress', 'completed']], true))
-                || ($order->exists && $order->getRawOriginal('visit_from') && $order->isDirty(['visit_from', 'visit_to']));
-            if ($exception && blank($data['reason'] ?? null)) {
-                throw ValidationException::withMessages(['reason' => 'Укажите причину исключения, переноса или изменения закрытого заказа.']);
-            }
-            $closed = in_array($previous, ['completed', 'cancelled'], true);
-            if ($closed && in_array($order->status, ['completed', 'cancelled'], true)) {
-                if ($order->isDirty('employee_id')) {
-                    throw ValidationException::withMessages(['employee_id' => 'Сначала откройте заказ повторно для переназначения.']);
-                }
-            } elseif ($order->status === 'cancelled') {
-                $order->assigned_user_id = $order->employee?->user_id;
-            } else {
-                $order->assigned_user_id = null;
-                $order->checkWorker();
-            }
-            $order->revision = ($order->revision ?? 0) + 1;
-            $created = ! $order->exists;
-            if ($created) {
-                $order->save();
-            }
-            KitDelivery::apply($order, $request->boolean('handover'));
-            $order->save();
-            ProHistory::record($order, $created ? 'Создание заказа' : 'Изменение заказа', [
-                'Этап' => Order::STATUSES[$previous].' → '.Order::STATUSES[$order->status],
-                'Исполнитель №' => ($before ?? '—').' → '.($order->employee_id ?? '—'),
-                'Прежний визит' => $priorVisit === ' – ' ? null : $priorVisit, 'Визит с' => $order->visit_from?->format('d.m.Y H:i'),
-                'до' => $order->visit_to?->format('d.m.Y H:i'), 'Причина' => $data['reason'] ?? null, 'Комплект' => $order->kit_id,
-            ]);
-        }, 3);
+        $order = OrderWorkflow::save(
+            $order->id, $request->integer('revision'), $fields + $address,
+            $data['reason'] ?? null, $request->boolean('handover'),
+        );
 
         return to_route('pro.orders.show', $order)->with('status', 'Заказ сохранён.');
-    }
-
-    private function version(Order $order, Request $request): void
-    {
-        if ($request->integer('revision') !== $order->revision) {
-            throw ValidationException::withMessages(['revision' => 'Заказ изменился. Откройте свежую карточку перед повторным сохранением.']);
-        }
     }
 
     public function receive(Request $request, int $order)
     {
         abort_unless(Warehouse::visibleTo($request->user()), 403);
         $data = $request->validate(['warehouse_id' => ['required', 'integer', 'exists:warehouses,id']]);
-        DB::transaction(function () use ($order, $request, $data) {
-            $record = Order::lockForUpdate()->findOrFail($order);
-            $this->version($record, $request);
-            KitDelivery::receive($record, $data['warehouse_id']);
-        }, 3);
+        OrderWorkflow::receive($order, $request->integer('revision'), $data['warehouse_id']);
 
         return to_route('pro.orders.show', $order)->with('status', 'Возврат принят.');
     }
 
     public function advance(Request $request, int $order)
     {
-        DB::transaction(function () use ($request, $order) {
-            $record = Order::accessibleTo($request->user())->lockForUpdate()->findOrFail($order);
-            $this->version($record, $request);
-            $next = $record->nextStatus();
-            if ($request->input('status') === 'attempt' && $record->status === 'in_progress') {
-                $data = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
-                ProHistory::record($record, 'Неудачный выезд', ['Причина' => $data['reason'], 'Визит' => $record->visit_from?->format('d.m.Y H:i')]);
-                $record->visit_from = $record->visit_to = null;
-                $record->status = 'new';
-                $record->revision++;
-                $record->save();
-
-                return;
-            }
-            if (! $next || ! $record->employee_id || $request->input('status') !== $next) {
-                throw ValidationException::withMessages(['status' => 'Проверьте текущий этап заказа.']);
-            }
-            $record->checkWorker();
-            $record->status = $next;
-            KitDelivery::apply($record, $request->boolean('handover'));
-            $record->revision++;
-            $record->save();
-            ProHistory::record($record, Order::STATUSES[$next], ['Комплект' => $record->kit_id]);
-        });
+        OrderWorkflow::advance(
+            $request->user(), $order, $request->integer('revision'),
+            $request->only(['status', 'reason']), $request->boolean('handover'),
+        );
 
         return to_route('pro.orders.show', $order)->with('status', 'Этап заказа изменён.');
     }

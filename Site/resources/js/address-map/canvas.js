@@ -5,6 +5,7 @@ import Overlay from 'ol/Overlay.js';
 import { defaults as interactions } from 'ol/interaction/defaults.js';
 import { wrapX } from 'ol/coordinate.js';
 import { animateFlight } from './flight';
+import { canvasViewLimits, verticalCenter } from './overview';
 import { fromLonLat, toLonLat, transformExtent } from 'ol/proj.js';
 import { apply, getLayer, setFeatureState } from 'ol-mapbox-style';
 import { PMTiles } from 'pmtiles';
@@ -67,7 +68,7 @@ function addControls(target, changeZoom, reset) {
     return { controls, plus, minus };
 }
 
-function addRegions(map, view) {
+function addRegions(map, view, contains) {
     const layer = getLayer(map, regionAreaLayer);
     if (!layer) return () => {};
     const tooltip = document.createElement('div');
@@ -77,9 +78,10 @@ function addRegions(map, view) {
     map.addOverlay(overlay);
     let active;
     let regionZoom;
-    const regionAt = coordinate => layer.getSource()?.getFeaturesAtCoordinate(
-        wrapX(coordinate.slice(), view.getProjection()),
-    )[0];
+    function regionAt(coordinate) {
+        if (contains && !contains(toLonLat(coordinate))) return;
+        return layer.getSource()?.getFeaturesAtCoordinate(wrapX(coordinate.slice(), view.getProjection()))[0];
+    }
     function clear() {
         if (active === undefined) return;
         setFeatureState(layer, { id: active }, null);
@@ -129,7 +131,7 @@ function addRegions(map, view) {
     return reset;
 }
 
-export async function mountCanvasMap(target, release, style, { signal, onView, onPoint }) {
+export async function mountCanvasMap(target, release, style, { signal, contains, onView, onPoint }) {
     target.replaceChildren();
     target.classList.remove('maplibregl-map');
     target.classList.add('am-canvas-fallback');
@@ -138,6 +140,7 @@ export async function mountCanvasMap(target, release, style, { signal, onView, o
     const view = new View({
         center: fromLonLat([105.5, 65]), zoom: 2 + zoomOffset,
         maxResolution: worldResolution * 2 ** zoomOffset, maxZoom: 22 + zoomOffset,
+        ...canvasViewLimits(west, east),
         multiWorld: true, enableRotation: false,
     });
     const map = new OlMap({ target, view, controls: [], interactions: interactions({
@@ -156,7 +159,7 @@ export async function mountCanvasMap(target, release, style, { signal, onView, o
         throw error;
     }
 
-    const resetRegions = addRegions(map, view);
+    const resetRegions = addRegions(map, view, contains);
     let markers = [];
     function setPins(pins) {
         for (const marker of markers) map.removeOverlay(marker);
@@ -177,30 +180,25 @@ export async function mountCanvasMap(target, release, style, { signal, onView, o
     syncNumbers();
     const atOverview = () => zoomLevel() <= overviewZoom + 1e-6;
     function constrainCenter() {
-        if (zoomLevel() < overviewZoom - 1e-6) {
-            reset();
-            return;
-        }
         const resolution = view.getResolution();
         const [halfWidth, halfHeight] = map.getSize().map(size => size * resolution / 2);
         const [x, y] = view.getCenter();
-        const bottom = south + halfHeight;
-        const left = west + halfWidth;
-        const newX = left > east - halfWidth ? (west + east) / 2 : limit(x, left, east - halfWidth);
-        const newY = limit(y, bottom, Math.max(bottom, north - halfHeight));
-        if (Math.abs(x - newX) > 1e-3 || Math.abs(y - newY) > 1e-3) view.setCenter([newX, newY]);
+        const newY = verticalCenter(y, south, north, halfHeight, halfHeight > halfWidth);
+        if (Math.abs(y - newY) > 1e-3) view.setCenter([x, newY]);
     }
     function reset() {
         resetRegions();
         view.cancelAnimations();
         view.setZoom(overviewZoom + zoomOffset);
-        view.setCenter([(west + east) / 2, south + map.getSize()[1] * view.getResolution() / 2]);
+        const [width, height] = map.getSize();
+        const y = verticalCenter(south, south, north, height * view.getResolution() / 2, height > width);
+        view.setCenter([(west + east) / 2, y]);
         syncButtons();
     }
     function resize(overview = atOverview()) {
         if (!target.clientWidth || !target.clientHeight) return;
         map.updateSize();
-        overviewZoom = Math.max(-zoomOffset, Math.log2(worldResolution * target.clientWidth / (east - west)));
+        overviewZoom = view.getConstrainedZoom(0) - zoomOffset;
         if (!initialized) {
             initialized = true;
             show(pendingView);
@@ -247,6 +245,7 @@ export async function mountCanvasMap(target, release, style, { signal, onView, o
         plus.disabled = view.getZoom() >= view.getMaxZoom();
         minus.disabled = atOverview();
     };
+    view.on('change:resolution', syncButtons);
     map.on('moveend', () => {
         constrainCenter();
         syncButtons();

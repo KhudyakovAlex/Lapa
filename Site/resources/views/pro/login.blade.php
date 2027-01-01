@@ -7,6 +7,7 @@
         <h1>Вход в Lapa Pro</h1>
         <form method="post" action="{{ route('pro.login.submit') }}">
             @csrf
+            <input id="standalone-login" type="hidden" name="standalone" value="1" disabled>
             @if ($errors->any())
                 <div class="errors">{{ $errors->first() }}</div>
             @endif

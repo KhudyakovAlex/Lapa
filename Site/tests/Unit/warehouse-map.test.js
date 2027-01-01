@@ -1,10 +1,50 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import View from 'ol/View.js';
 import { objectMap } from '../../resources/js/object-map.js';
 import { placementPoint, setCoordinates } from '../../resources/js/map-placement.js';
 import { addressChoices, addressPosition, addressText } from '../../resources/js/address-editor.js';
 import { mapStyle, houseNumberZoom } from '../../resources/js/address-map/style.js';
 import { animateFlight } from '../../resources/js/address-map/flight.js';
+import { canvasViewLimits, verticalCenter } from '../../resources/js/address-map/overview.js';
+
+test('Canvas не отдаляется дальше обзора даже во время жеста и после смены размера', () => {
+    const view = new View({
+        center: [500, 0], maxResolution: 64, maxZoom: 24,
+        ...canvasViewLimits(0, 1000),
+    });
+    for (const [width, height] of [[1100, 650], [384, 692], [860, 430]]) {
+        view.setViewportSize([width, height]);
+        const overview = view.getConstrainedZoom(0);
+        view.setZoom(overview + 1);
+        view.beginInteraction();
+        view.adjustZoom(-4, [250, 0]);
+        assert.ok(Math.abs(view.getResolution() * width - 1000) < 1e-6);
+        assert.ok(Math.abs(view.getZoom() - overview) < 1e-6);
+        view.endInteraction(0);
+        view.setZoom(24);
+        assert.equal(view.getZoom(), 24);
+    }
+});
+
+test('На телефоне весь обзор по центру при открытии и возврате с любого места', () => {
+    // У MapLibre северу соответствует меньшее значение Y, у Canvas — большее.
+    for (const [south, north] of [[80, 20], [20, 80]]) {
+        for (const y of [south, north, 45]) {
+            assert.equal(verticalCenter(y, south, north, 95, true), 50);
+        }
+    }
+});
+
+test('Широкая панель начинает с юга, при приближении можно дойти до севера', () => {
+    assert.equal(verticalCenter(80, 80, 20, 35, false), 45);
+    assert.equal(verticalCenter(20, 20, 80, 35, false), 55);
+    for (const portrait of [true, false]) {
+        assert.equal(verticalCenter(80, 80, 20, 10, portrait), 70);
+        assert.equal(verticalCenter(20, 80, 20, 10, portrait), 30);
+        assert.equal(verticalCenter(45, 20, 80, 10, portrait), 45);
+    }
+});
 
 test('На общей карте сохраняется ссылка на склад и правильный порядок координат', () => {
     const link = { dataset: { warehouseId: '4', pinType: 'warehouse', lon: '39.9', lat: '57.6' } };

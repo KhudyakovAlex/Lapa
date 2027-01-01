@@ -29,7 +29,7 @@ $output = 'public/address-map/regions/russia-ne-5.1.1.geojson'
 docker run --rm --mount $mapMount lapa-address-map-tools ogr2ogr -f GeoJSON -where "ADM0_A3 = 'RUS'" -select NAME_L,NAME_R -simplify 0.02 -lco COORDINATE_PRECISION=4 -lco RFC7946=YES $output "/vsizip//work/$source"
 ```
 
-Для нового снимка используйте новое имя GeoJSON и обновите путь в `resources/views/pro/map.blade.php`. При отсутствии файла панель отображает границы из обзорных тайлов.
+Для нового снимка используйте новое имя GeoJSON и обновите путь в `resources/views/pro/_map.blade.php`. При отсутствии файла панель отображает границы из обзорных тайлов.
 
 Для подсветки и перехода к региону нужен архив полигонов версии 5.1.1 из того же источника. SHA-256 архива `efc59726337323058f9446210adc96673179cd344e053666ee3d28cb58ba2b05`.
 
@@ -37,14 +37,14 @@ docker run --rm --mount $mapMount lapa-address-map-tools ogr2ogr -f GeoJSON -whe
 docker run --rm --mount $mapMount lapa-address-map-tools python tools/address-map/region_areas.py storage/app/address-map-sources/ne_10m_admin_1_states_provinces.zip public/address-map/regions/russia-areas-ne-5.1.1.geojson
 ```
 
-Контур России извлекается из того же архива стран 1:50 млн, что и суша на обзорной карте. При извлечении удаляются искусственные отрезки вдоль 180-го меридиана, полученные при разрезании геометрии.
+Для панели Pro обязательно соберите маску из архива полигонов субъектов 1:10 млн и городов Natural Earth 1:50 млн. Скрипт объединяет субъекты до упрощения, вычитает Россию из фона и убирает из контура разрез по 180-му меридиану. Для обзорных подписей он подбирает сторону размещения и первый масштаб, при котором название помещается внутри страны.
 
 ```powershell
-$source = 'storage/app/address-map-sources/ne_50m_admin_0_countries.zip'
-$output = 'public/address-map/regions/russia-outline-ne-50m-v1.geojson'
-$sql = "SELECT ST_Difference(ST_Boundary(geometry), GeomFromText('MULTILINESTRING((-180 0,-180 90),(180 0,180 90))', 4326)) AS geometry FROM ne_50m_admin_0_countries WHERE ADM0_A3 = 'RUS'"
-docker run --rm --mount $mapMount lapa-address-map-tools ogr2ogr -f GeoJSON -dialect SQLite -sql $sql -a_srs EPSG:4326 -lco COORDINATE_PRECISION=5 -lco RFC7946=YES $output "/vsizip//work/$source"
+docker run --rm --mount $mapMount lapa-address-map-tools python tools/address-map/country_mask.py storage/app/address-map-sources public/address-map/regions/russia-mask-ne-5.1.1.geojson
+node --test tests/Unit/country-mask.test.js
 ```
+
+Файл маски размещается вместе с остальными данными `public/address-map/regions/` вне Git. Отсутствие файла при открытии панели приводит к сообщению о недоступности карты. Для нового снимка укажите новое имя в `resources/views/pro/_map.blade.php` и тесте геометрии. Маска обобщённая. На масштабе отдельных домов она не определяет точное положение границы.
 
 ## Промежуточный обзор областей
 
@@ -54,7 +54,7 @@ docker run --rm --mount $mapMount lapa-address-map-tools ogr2ogr -f GeoJSON -dia
 docker run --rm --mount $mapMount lapa-address-map-tools python tools/address-map/regional.py public/address-map/regions/pilot-44-76-z6-v1.pmtiles storage/app/address-map-sources/kostroma_oblast.osm.pbf storage/app/address-map-sources/yaroslavl_oblast.osm.pbf
 ```
 
-Для новых снимков задайте новое имя PMTiles и обновите путь в `resources/views/pro/map.blade.php`.
+Для новых снимков задайте новое имя PMTiles и обновите путь в `resources/views/pro/_map.blade.php`.
 
 ## Проверка и переключение
 

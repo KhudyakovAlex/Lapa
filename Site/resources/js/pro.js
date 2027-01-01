@@ -1,17 +1,23 @@
 import { createDockview, themeDark } from 'dockview';
 import 'dockview/dist/styles/dockview.css';
 import '../css/pro.css';
+import '../css/stock-print.css';
 import '../css/address-field.css';
 import { createIcons, createElement as createIcon, PawPrint, PanelLeft, CircleUser, LogOut, FolderTree, Boxes, Users, Warehouse, ContactRound, ClipboardList,
     ShieldCheck, Columns3, PanelsTopLeft, Plus, Maximize, Minimize, X, Package, PackageOpen, Router, Store, Save, Upload,
-    ChevronsFromAxisHorizontal, ChevronsToAxisHorizontal, List, Map as MapIcon } from 'lucide';
+    List, Map as MapIcon } from 'lucide';
+import { bindTree, bindHub, bindOrder } from './panel-forms';
 import { bindModel } from './model';
+import { bindModelActions } from './model-actions';
 import { bindOfferPreview } from './offer-preview';
 import { bindOzonDev } from './ozon-dev';
 import { restoredPanelLayout } from './panel-space';
+import { panelPrefetch } from './panel-prefetch';
+import { fetchProPage } from './pro-page';
 import { bindTableSort } from './table-sort';
+import { bindTableWindow, disposeTableWindow, updateTableWindow } from './table-window';
 import { bindInstances } from './instances';
-import { bindMarketplaces, checkAccount } from './marketplaces';
+import { checkAccount } from './market-api';
 import { trackPurchases } from './market-tracking';
 import { renderServiceIcons } from './service-icons';
 import { bindMapPlacement } from './map-placement';
@@ -64,9 +70,30 @@ const maps = new WeakMap();
 const locationEditors = new WeakMap();
 const pendingOffers = new WeakMap();
 const modelCards = new Map();
+const modelListTags = new WeakMap();
+const selectedModels = new WeakMap();
+let modelActions;
 bindOzonDev(shell, panels, pendingOffers, modelCards, refresh);
 const key = 'lapa.pro.v1.' + shell.dataset.user;
 let expandedSpace = null;
+
+// При переключении вкладок Dockview отсоединяет неактивную панель от документа.
+function keepTableScroll(pane, api) {
+    const positions = new WeakMap();
+    pane.addEventListener('scroll', () => {
+        if (pane.clientHeight && pane.firstElementChild) {
+            positions.set(pane.firstElementChild, { top: pane.scrollTop, left: pane.scrollLeft });
+        }
+    }, { passive: true });
+    return api.onDidVisibilityChange(({ isVisible }) => {
+        if (!isVisible) return;
+        queueMicrotask(() => {
+            const position = positions.get(pane.firstElementChild);
+            if (pane.isConnected && position) pane.scrollTo(position);
+        });
+    });
+}
+
 const dock = createDockview(document.querySelector('#dock'), {
     theme: { ...themeDark, gap: 8 },
     createComponent({ id }) {
@@ -81,7 +108,16 @@ const dock = createDockview(document.querySelector('#dock'), {
             if (event.target.form) event.target.form.dataset.changed = '1';
         });
         panels.set(id, element);
-        return { element, init() {}, dispose() {
+        let visibility;
+        return { element, init({ api }) {
+            if (id === 'models' || id === 'instances') visibility = keepTableScroll(element, api);
+        }, dispose() {
+            visibility?.dispose();
+            disposeTableWindow(element);
+            if (id === 'models') {
+                modelActions?.disconnect();
+                modelActions = null;
+            }
             detachMapContent(element);
             panels.delete(id);
         } };
@@ -217,45 +253,35 @@ function render(id, content, url, activate = true) {
         for (const branch of content.querySelectorAll('details[data-category]')) {
             branch.open = expanded.has(branch.dataset.category);
         }
-        for (const button of content.querySelectorAll('[data-tree-action]')) {
-            const expand = button.dataset.treeAction === 'expand';
-            button.append(createIcon(expand ? ChevronsFromAxisHorizontal : ChevronsToAxisHorizontal, { 'aria-hidden': 'true' }));
-            button.onclick = () => {
-                for (const branch of pane.querySelectorAll('.tree-cat:not(.tree-leaf)')) {
-                    branch.open = expand;
-                }
-            };
-        }
+        bindTree(content);
     }
     const previousSort = pane.querySelector('th[aria-sort]');
     const segment = pane.querySelector('[data-segment-filter]')?.value;
     const archive = pane.querySelector('[data-archive-filter]')?.value;
+    disposeTableWindow(pane);
     detachMapContent(pane);
     pane.replaceChildren(content);
     renderServiceIcons(pane);
     bindTableSort(pane, previousSort);
     if (id === 'instances' || id === 'instance') bindInstances(pane, previousStock);
-    if (id === 'hub') {
-        const status = pane.querySelector('[data-hub-status]');
-        const warehouse = status?.form.elements.warehouse_id;
-        if (warehouse) {
-            const required = status.dataset.hubStatus.split(' ');
-            status.onchange = () => { warehouse.required = required.includes(status.value); };
-        }
+    if (id === 'hub' || id === 'hub-model') bindHub(pane, id);
+    if (id === 'marketplaces') {
+        content.inert = true;
+        import('./marketplaces').then(({ bindMarketplaces }) => {
+            if (content.parentNode !== pane) return;
+            bindMarketplaces(pane, tracker);
+            content.inert = false;
+        }).catch(() => notify('Не удалось загрузить закупки. Откройте панель заново.', true));
     }
-    if (id === 'hub-model') {
-        for (const add of pane.querySelectorAll('[data-add-slot]')) {
-            add.onclick = () => {
-                const group = add.closest('.hub-slot-group');
-                const select = group.querySelector('select').cloneNode(true);
-                select.value = '';
-                group.append(select);
-                select.focus();
-            };
-        }
+    if (id === 'models') {
+        modelActions?.disconnect();
+        selectedModels.set(pane, pane.querySelector('tr.selected'));
+        pane.toggleAttribute('data-part-counts', !!pane.querySelector('[data-part-counts]'));
+        bindModelFilters(pane, segment, archive);
+        modelActions = bindModelActions(pane);
     }
-    if (id === 'marketplaces') bindMarketplaces(pane, tracker);
-    if (id === 'models') bindModelFilters(pane, segment, archive);
+    if (id === 'models') bindTableWindow(pane, modelActions?.show);
+    if (id === 'instances') bindTableWindow(pane);
     if (id === 'model') bindModel(pane.firstElementChild);
     if (id === 'offers') bindOfferPreview(pane);
     if (id === 'map') maps.set(pane, attachMap(pane));
@@ -266,36 +292,6 @@ function render(id, content, url, activate = true) {
         maps.get(panels.get('map'))?.then(map => editor?.attach(map));
     }
     if (pane.querySelector('.errors')) pane.dataset.dirty = '1';
-}
-
-function bindOrder(form) {
-    if (!form) return;
-    const { customer_path: path, employee_id: employee, kind, status } = form.elements;
-    const works = form.querySelector('[data-works]');
-    const defaults = JSON.parse(works.dataset.defaults);
-    const boxes = [...works.querySelectorAll('input')];
-    function update() {
-        const selected = boxes.filter(box => box.checked);
-        const highest = selected.sort((a,b) => b.dataset.level - a.dataset.level)[0];
-        form.querySelector('[data-minimum]').textContent = highest?.dataset.worker || 'Выберите работы';
-        for (const option of employee.options) {
-            option.disabled = Number(option.dataset.level) < Number(highest?.dataset.level || 0);
-            if (option.disabled && option.selected) employee.value = '';
-        }
-        employee.required = ['in_progress', 'completed'].includes(status.value);
-        form.querySelector('[data-delivery]').hidden = !selected.some(box => box.value !== 'delivery');
-        const kit = form.querySelector('[data-physical-kit]');
-        if (kit) {
-            kit.hidden = kind.value !== 'kit';
-            form.querySelector('[data-handover]').hidden = kit.hidden || status.value !== 'completed';
-        }
-    }
-    path.onchange = () => {
-        for (const box of boxes) box.checked = defaults[path.value]?.includes(box.value) || false;
-        update();
-    };
-    works.onchange = kind.onchange = status.onchange = update;
-    update();
 }
 
 function detachMapContent(pane) {
@@ -318,7 +314,7 @@ async function attachMap(pane) {
             theme: 'dominion', attributionControl: false,
             regionBoundaries: container.dataset.regionBoundaries,
             regionAreas: container.dataset.regionAreas,
-            countryOutline: container.dataset.countryOutline,
+            countryMask: container.dataset.countryMask,
             regionalOverview: container.dataset.regionalOverview,
         });
         for (const kind of mapObjects) locationEditors.get(panels.get(kind))?.attach(map);
@@ -339,16 +335,20 @@ function bindModelFilters(pane, segment = '', archive = '') {
     function apply() {
         let visible = 0;
         for (const row of rows) {
-            row.hidden = (!!filter.value && row.dataset.segment !== filter.value)
+            const hidden = (!!filter.value && row.dataset.segment !== filter.value)
                 || (!!state.value && row.dataset.archive !== state.value);
-            if (!row.hidden) visible++;
+            if (row.hidden !== hidden) row.hidden = hidden;
+            if (!hidden) visible++;
         }
         empty.hidden = !rows.length || visible > 0;
         pane.classList.toggle('segment-filtered', !!filter.value || !!state.value);
+        updateTableWindow(pane);
     }
     filter.addEventListener('change', apply);
     state.addEventListener('change', apply);
-    apply();
+    // Новая таблица уже показывает все строки, если фильтры не заданы.
+    if (filter.value || state.value) apply();
+    else pane.classList.remove('segment-filtered');
 }
 
 function route(main) {
@@ -365,32 +365,31 @@ function route(main) {
 
 function highlight() {
     const selected = panels.get('models')?.dataset.url;
+    const category = selected && new URL(selected).searchParams.get('category');
     for (const a of panels.get('tree')?.querySelectorAll('.cat-title') || []) {
-        const current = !!selected && new URL(a.href).searchParams.get('category')
-            === new URL(selected).searchParams.get('category');
+        const current = !!selected && new URL(a.href).searchParams.get('category') === category;
         (a.closest('summary') || a).classList.toggle('current', current);
         if (current) a.setAttribute('aria-current', 'location');
         else a.removeAttribute('aria-current');
     }
 }
 
-async function request(url, { panel = '1', ...options } = {}) {
-    const res = await fetch(url, { ...options, headers: { 'X-Pro-Panel': panel } });
-    if (res.status === 419 || new URL(res.url).pathname === '/pro/login') {
-        location.assign('/pro/login');
-        throw Error('Войдите заново');
-    }
-    if (!res.ok) throw Error(res.status === 403 ? 'Нет доступа к панели' : 'Ошибка загрузки · ' + res.status);
-    const main = new DOMParser().parseFromString(await res.text(), 'text/html').querySelector('main[data-route]');
-    if (!main) throw Error('Не удалось загрузить панель');
-    return [main, res.url];
+async function request(url, { panel = '1', reuseList, ...options } = {}) {
+    const tag = reuseList && reuseList.dataset.url === url && modelListTags.get(reuseList.firstElementChild);
+    const page = await fetchProPage(url, { ...options, panel, tag });
+    if (!page) return null;
+    const { main } = page;
+    if (panel === '1' && main.dataset.route === 'pro.catalog.models.index'
+        && !main.querySelector('[data-model],.errors,.ok')) modelListTags.set(main, page.tag);
+    return [main, page.url];
 }
 
-function rememberCard(card) {
+function rememberCard(card, options = null) {
     const id = card.querySelector('#model-save')?.dataset.modelId;
     if (!id || card.querySelector('.errors')) return;
     if (modelCards.size >= 12) modelCards.delete(modelCards.keys().next().value);
-    modelCards.set(id, { card: card.cloneNode(true), expires: Date.now() + 120000 });
+    // Карточки из template уже отделены от документа, список категорий у них общий.
+    modelCards.set(id, { card: options ? card : card.cloneNode(true), options, expires: Date.now() + 120000 });
 }
 
 async function loadModel(link, list) {
@@ -403,7 +402,14 @@ async function loadModel(link, list) {
         return result;
     }
     const main = list.querySelector('main[data-route]').cloneNode(false);
-    main.append(saved.card.cloneNode(true));
+    const card = saved.card.cloneNode(true);
+    if (saved.options) {
+        const select = card.querySelector('select[data-category-id]');
+        select.append(saved.options.cloneNode(true));
+        const current = [...select.options].find(option => option.value === select.dataset.categoryId);
+        if (current) current.defaultSelected = current.selected = true;
+    }
+    main.append(card);
     return [main, link.href];
 }
 
@@ -412,8 +418,10 @@ function display(main, url, only = null, activate = true) {
     const card = main.querySelector('[data-model]');
     if (id === 'models' && (!only || only === 'models')) {
         modelCards.clear();
+        const options = main.querySelector('template[data-category-options]');
+        options?.remove();
         for (const template of main.querySelectorAll('template[data-card]')) {
-            rememberCard(template.content.querySelector('[data-model]'));
+            rememberCard(template.content.querySelector('[data-model]'), options?.content);
             template.remove();
         }
         if (card && !main.querySelector('.errors')) rememberCard(card);
@@ -453,6 +461,13 @@ function emptyPanel(id, url, text) {
     render(id, hint, url, false);
 }
 
+function panelRequest(ids, url) {
+    const target = new URL(url, location.href);
+    const cardOnly = links.models && ids.every(id => id === 'model' || id === 'offers')
+        && target.pathname === new URL(links.models).pathname && target.searchParams.has('model');
+    return request(url, { panel: cardOnly ? 'model' : '1' });
+}
+
 async function refresh(id, url = links[id]) {
     if (!url) return;
     if (panels.get(id)?.dataset.dirty) {
@@ -468,7 +483,7 @@ async function refresh(id, url = links[id]) {
         }
         return;
     }
-    const result = await request(url);
+    const result = await panelRequest([id], url);
     if (id === 'map') {
         const map = await maps.get(panels.get(id));
         if (map) return map.replaceObjects(result[0]);
@@ -513,33 +528,45 @@ async function navigate(main, url, source, submitted = false) {
         'hub-model': ['hub-models', 'hubs', 'hub'], 'firmware-versions': ['hubs', 'hub'],
         models: ['hub-model', 'hub'],
     }[id] || [];
-    if (['hub', 'instance', 'marketplaces', 'issues', 'order'].includes(id) && panels.get('models')?.querySelector('[data-part-counts]')) {
+    if (['hub', 'instance', 'marketplaces', 'issues', 'order'].includes(id) && panels.get('models')?.hasAttribute('data-part-counts')) {
         related.push('models');
     }
-    await Promise.all(related.filter(other => panels.get(other)?.dataset.url)
-        .map(other => refresh(other, panels.get(other).dataset.url)));
-    if (['instance', 'issues', 'marketplaces'].includes(id) && panels.has('instances')) {
-        await refresh('instances', panels.get('instances').dataset.url);
-    }
+    if (['instance', 'issues', 'marketplaces'].includes(id)) related.push('instances');
     if (id === 'instance' && panels.get('marketplaces')?.querySelector('[data-purchase]')) {
-        await refresh('marketplaces', panels.get('marketplaces').dataset.url);
+        related.push('marketplaces');
     }
     if (id === 'marketplaces' && main.querySelector('[data-purchase]') && panels.has('instance')) {
-        await refresh('instance', panels.get('instance').dataset.url);
+        related.push('instance');
     }
     if (id === 'instance' && panels.has('issues')) {
         const issuesUrl = main.querySelector('[data-open-panel="issues"]')?.href;
-        if (issuesUrl === panels.get('issues').dataset.url) await refresh('issues', issuesUrl);
+        if (issuesUrl === panels.get('issues').dataset.url) related.push('issues');
     }
-    if (id === 'tree' && panels.has('models')) await refresh('models', panels.get('models').dataset.url);
-    if (id === 'models' && (source !== 'offers' || !hasCard) && panels.has('tree')) await refresh('tree');
+    if (id === 'tree') related.push('models');
+    const defaults = [];
+    if (id === 'models' && (source !== 'offers' || !hasCard)) defaults.push('tree');
     if (['roles', 'role', 'users'].includes(id)) {
-        for (const other of ['roles', 'users']) if (other !== id && panels.has(other)) await refresh(other);
+        for (const other of ['roles', 'users']) if (other !== id) defaults.push(other);
     }
+    await Promise.all([
+        ...related.filter(other => panels.get(other)?.dataset.url).map(other => refresh(other, panels.get(other).dataset.url)),
+        ...defaults.filter(other => panels.has(other)).map(other => refresh(other)),
+    ]);
 }
 
 // Не смешиваем переходы и отправку форм. Внутри раскладки независимые GET идут параллельно.
 let busy = false;
+const takePrefetch = panelPrefetch(nav, link =>
+    !busy && !navigator.connection?.saveData && !panels.has(link.dataset.key)
+    && ['tree', 'models', 'instances'].includes(link.dataset.key)
+    && !shell.querySelector('.pane[data-dirty]'),
+    (url, signal) => request(url, { signal, priority: 'low', speculative: true }));
+
+async function menuRequest(url) {
+    const pending = takePrefetch(url);
+    return (pending && await pending) || request(url);
+}
+
 async function run(action) {
     if (busy) return;
     busy = true;
@@ -624,15 +651,23 @@ shell.addEventListener('click', event => {
                 const list = source === 'models' ? panels.get('models') : null;
                 const [main, url] = list ? await loadModel(a, list) : await request(a.href, { panel: 'model' });
                 if (list) {
-                    list.querySelector('tr.selected')?.classList.remove('selected');
-                    a.closest('tr').classList.add('selected');
+                    selectedModels.get(list)?.classList.remove('selected');
+                    const row = a.closest('tr');
+                    row.classList.add('selected');
+                    selectedModels.set(list, row);
                     list.dataset.url = url;
                 }
                 display(main, url, 'model');
             } finally { if (!pane.dataset.url) closeCards('model'); }
             return;
         }
-        if (!id || panels.has(id)) return navigate(...await request(a.href), source);
+        if (!id || panels.has(id)) {
+            const reuseList = source === 'tree' && id === 'models' && !panels.has('model') && !panels.has('offers')
+                && panels.get('models');
+            const result = await request(a.href, { reuseList });
+            if (!result) return dock.getPanel('models').api.setActive();
+            return navigate(...result, source);
+        }
         if (a.dataset.key === 'models' && !panels.has('tree') && links.tree) {
             if (!discard(['model', 'offers'])) return;
             return loadPanels(['tree', 'models'], id);
@@ -640,7 +675,7 @@ shell.addEventListener('click', event => {
         const pane = open(id, true, source === 'map' && mapObjects.includes(id) ? source : parents[id]);
         pane.textContent = 'Загрузка…';
         try {
-            const result = await request(a.href, { panel: offers ? 'model' : '1' });
+            const result = a.dataset.key ? await menuRequest(a.href) : await request(a.href, { panel: offers ? 'model' : '1' });
             if (offers) display(...result, 'offers');
             else await navigate(...result, source);
         }
@@ -722,7 +757,7 @@ async function loadPanels(ids, active = null) {
     for (const id of ids) open(id, id === active).textContent = 'Загрузка…';
     await Promise.all(ids.map(async id => {
         try {
-            const result = await request(links[id]);
+            const result = id === active ? await menuRequest(links[id]) : await request(links[id]);
             if (id === active) display(...result);
             else display(...result, id, false);
         } catch (err) { closeCards(id); notify(err.message, true); }
@@ -743,17 +778,34 @@ async function restore(state, fallback = defaultLayout) {
     if (!discard([...panels.keys()])) return;
     expandedSpace = null;
     if (innerWidth <= 760) shell.classList.remove('collapsed');
-    const cache = new Map();
+    const groups = new Map();
     dock.fromJSON(state.layout);
-    await Promise.all([...panels.keys()].map(async id => {
+    for (const id of [...panels.keys()]) {
         try {
             const url = restoreUrl(id, state.urls[id]);
-            if (!url) return closeCards(id);
+            if (!url) {
+                closeCards(id);
+                continue;
+            }
             panels.get(id).textContent = 'Загрузка…';
-            if (!cache.has(url)) cache.set(url, request(url));
-            const [main, href] = await cache.get(url);
-            display(main.cloneNode(true), href, id, false);
+            if (!groups.has(url)) groups.set(url, []);
+            groups.get(url).push(id);
         } catch (err) { closeCards(id); notify(err.message, true); }
+    }
+    await Promise.all([...groups].map(async ([url, ids]) => {
+        try {
+            const [main, href] = await panelRequest(ids, url);
+            // Таблица и карточка могут делить URL. Передаём таблицу один раз, без копии всех строк.
+            const primary = ids.includes('models') ? 'models' : ids[0];
+            for (const id of ids) {
+                if (id === primary) continue;
+                const card = (id === 'model' || id === 'offers') && main.querySelector('[data-model]');
+                const copy = main.cloneNode(!card);
+                if (card) copy.append(card.cloneNode(true));
+                display(copy, href, id, false);
+            }
+            display(main, href, primary, false);
+        } catch (err) { closeCards(...ids); notify(err.message, true); }
     }));
     if (!panels.size) await openDefault(fallback);
 }
@@ -884,8 +936,15 @@ for (const button of nav.querySelectorAll('[data-overwrite-default]')) {
     const name = button.previousElementSibling.textContent.trim();
     button.onclick = () => overwriteLayout('/defaults/' + key, name, state => { defaultLayouts[key] = state; }, true);
 }
+async function initialLayouts() {
+    const data = document.querySelector('#initial-layouts');
+    if (!data) return layoutRequest();
+    data.remove();
+    return JSON.parse(data.textContent);
+}
+
 showLayouts();
-const layoutsReady = layoutRequest().then(({ personal, defaults }) => {
+const layoutsReady = initialLayouts().then(({ personal, defaults }) => {
     defaultLayouts = defaults;
     for (const layout of personal) personalLayouts.set(layout.id, layout);
     showLayouts();
@@ -903,9 +962,13 @@ run(async () => {
         await layout(defaultLayout);
     } else {
         const url = location.href;
-        history.replaceState(null, '', '/pro');
-        const offers = new URL(url).hash === '#offers' ? initial.cloneNode(true) : null;
+        history.replaceState(null, '', shell.querySelector('.brand').href);
+        const offers = new URL(url).hash === '#offers' && initial.querySelector('[data-model]')?.cloneNode(true);
         await navigate(initial, url);
-        if (offers) display(offers, url, 'offers');
+        if (offers) {
+            const copy = initial.cloneNode(false);
+            copy.append(offers);
+            display(copy, url, 'offers');
+        }
     }
 });

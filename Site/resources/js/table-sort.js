@@ -1,3 +1,5 @@
+import { updateTableWindow } from './table-window.js';
+
 const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 
 function value(cell, type) {
@@ -26,14 +28,12 @@ export function bindTableSort(pane, previous) {
     if (!body || !body.rows.length || body.rows[0].cells.length === 1) return;
     const original = [...body.rows];
     const headers = table.tHead.querySelectorAll('th[data-sort]');
-    const moves = table.querySelectorAll('form.model-move');
 
     function apply(header, direction) {
         table.querySelector('th[aria-sort]')?.removeAttribute('aria-sort');
         if (direction) header.setAttribute('aria-sort', direction);
-        for (const move of moves) move.hidden = !!direction;
         const rows = direction ? sortedRows(original, header.cellIndex, header.dataset.sort, direction) : original;
-        body.replaceChildren(...rows);
+        if (!updateTableWindow(pane, rows)) body.replaceChildren(...rows);
     }
 
     for (const header of headers) {

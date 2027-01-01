@@ -22,11 +22,7 @@ class WorkspaceLayoutController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        return response()->json([
-            'personal' => ProUserLayout::where('user_id', $request->user()->id)->orderBy('name')->get(['id', 'name', 'state']),
-            'defaults' => DB::table('pro_default_layouts')->pluck('state', 'key')
-                ->map(fn ($state) => $state === null ? null : json_decode($state, true)),
-        ])->header('Cache-Control', 'no-store');
+        return response()->json(ProUserLayout::forWorkspace($request->user()))->header('Cache-Control', 'no-store');
     }
 
     public function store(Request $request): JsonResponse

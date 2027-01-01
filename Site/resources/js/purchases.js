@@ -1,4 +1,6 @@
 import { matchReceipt } from './purchase-receipt.js';
+import { request } from './market-api.js';
+export { catalogIndex, reviewRows, suggestions } from './purchase-matching.js';
 import { canMarkMatch, cardIssues, catalogIndex, diagnosticLabels, ignoreKey, matchModel, purchaseEvidence, purchaseReference, reconciliation, reviewRows, selectedRows, suggestions } from './purchase-matching.js';
 
 function element(tag, text, className = '') {
@@ -13,20 +15,6 @@ function button(text, click, primary = false) {
     node.type = 'button';
     node.onclick = click;
     return node;
-}
-
-export async function request(url, payload) {
-    const response = await fetch(url, {
-        method: payload ? 'POST' : 'GET', cache: 'no-store', redirect: 'error',
-        headers: {
-            Accept: 'application/json', 'Content-Type': 'application/json',
-            'X-CSRF-TOKEN': document.querySelector('#workspace input[name="_token"]').value,
-        },
-        body: JSON.stringify(payload),
-    });
-    if (response.status === 422) throw Error((await response.json()).message);
-    if (!response.ok) throw Error('Проверьте подключение и доступ к каталогу, затем повторите синхронизацию.');
-    return response.json();
 }
 
 export async function reconcile(shell, catalog, rows, source, verify, progress = () => {}) {

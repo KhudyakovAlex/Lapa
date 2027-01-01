@@ -1,6 +1,6 @@
 <div class="purchase-totals">
     <div>Ожидается<strong>{{ $overview['expected'] }} шт.</strong></div>
-    <div>В пути<strong>{{ $overview['transit'] }} шт. · {{ number_format($overview['kopecks'] / 100, 2, ',', ' ') }} ₽</strong></div>
+    <div>В пути<strong>{{ $overview['transit'] }} шт. · <span class="nowrap">{{ number_format($overview['kopecks'] / 100, 2, ',', ' ') }} ₽</span></strong></div>
     <div>К выдаче<strong>{{ array_sum(array_column($overview['pickup'], 'units')) }} шт.</strong></div>
     <div>Принято<strong>{{ $overview['received'] }} шт.</strong></div>
 </div>

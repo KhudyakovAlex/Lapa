@@ -44,7 +44,11 @@ class AddressMapTest extends TestCase
         $this->postJson('/pro/address-map/suggest', ['version' => 'fixture', 'query' => 'Свободы 12', 'region' => '76'])
             ->assertOk()->assertJsonCount(2, 'items');
         $this->postJson($url.'suggest', ['version' => 'fixture', 'query' => 'Городской округ г. Ярославль, Свободы 12 корп. 2'])
-            ->assertOk()->assertJsonCount(1, 'items')->assertJsonPath('items.0.key', 'gar-1');
+            ->assertOk()->assertJsonCount(1, 'items')->assertJsonPath('items.0.key', 'gar-1')
+            ->assertJsonPath('items.0.point', [39.801, 57.601])->assertJsonMissingPath('items.0.geometry');
+        $this->postJson($url.'suggest', ['version' => 'fixture', 'query' => 'Свободы 12 строение 2'])
+            ->assertOk()->assertJsonPath('items.0.key', 'gar-2')
+            ->assertJsonStructure(['items' => [['point']]])->assertJsonPath('items.0.point', null);
         $this->postJson($url.'address', ['version' => 'fixture', 'key' => 'gar-2'])
             ->assertOk()->assertJsonPath('precision', 'text')->assertJsonPath('point', null);
         $this->postJson($url.'building', ['version' => 'fixture', 'key' => 'w123'])
@@ -55,6 +59,31 @@ class AddressMapTest extends TestCase
             ->assertOk()->assertJsonCount(0, 'inside');
         $this->postJson($url.'suggest', ['version' => 'different', 'query' => 'Ярославль'])
             ->assertConflict();
+
+        $prefix = ['version' => 'fixture', 'query' => 'Яр'];
+        $first = $this->postJson($url.'suggest', $prefix)->assertOk()->assertJsonCount(2, 'items');
+        $db = app(Index::class)->connection();
+        $db->enableQueryLog();
+        $this->postJson($url.'suggest', ['query' => 'ЯР'] + $prefix)->assertExactJson($first->json());
+        $this->assertFalse(collect($db->getQueryLog())->contains(fn ($row) => str_contains($row['query'], 'am_terms')));
+        $this->postJson($url.'suggest', ['region' => '76'] + $prefix)->assertOk();
+        $this->assertTrue(collect($db->getQueryLog())->contains(fn ($row) => str_contains($row['query'], 'am_terms')));
+        $db->disableQueryLog();
+        $db->table('releases')->where('version', 'fixture')->update(['ready_at' => null]);
+        $this->postJson($url.'suggest', $prefix)->assertConflict();
+        $db->table('releases')->where('version', 'fixture')->update(['ready_at' => now(), 'digest' => 'updated']);
+
+        // Если адрес связан с двумя зданиями, точку нельзя выбирать произвольно.
+        $feature = (array) $db->table('features')->where('key', 'w123')->first();
+        unset($feature['id']);
+        $feature['key'] = 'w124';
+        $link = (array) $db->table('links')->where('address', $db->table('addresses')->where('key', 'gar-1')->value('id'))->first();
+        $link['feature'] = $db->table('features')->insertGetId($feature);
+        $db->table('links')->insert($link);
+        $this->postJson($url.'suggest', $prefix)->assertOk()->assertJsonPath('items.0.point', null);
+        $this->postJson($url.'suggest', ['version' => 'fixture', 'query' => 'Свободы 12 корпус 2'])
+            ->assertOk()->assertJsonPath('items.0.key', 'gar-1')
+            ->assertJsonStructure(['items' => [['point']]])->assertJsonPath('items.0.point', null);
     }
 
     public function test_containment_wraps_the_antimeridian(): void

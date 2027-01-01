@@ -8,8 +8,11 @@ use App\Models\DeviceModel;
 use App\Models\DevicePhoto;
 use App\Models\DeviceProtocol;
 use App\Models\HubModelSlot;
+use App\Services\MarketplaceDirectory;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -30,9 +33,11 @@ class DeviceModelController extends Controller
         $selectedModel = $request->integer('model') ? DeviceModel::find($request->integer('model')) : null;
         $category = $categories->get($request->integer('category') ?: $selectedModel?->category_id);
         $selectedCategory = $category?->id;
+        $canUpdate = $request->user()->hasPermission('catalog', 'update');
+        $canViewInstances = $request->user()->hasPanel('instances') && $request->user()->hasPermission('instances', 'read');
 
         $allModels = DeviceModel::with(['offers', 'photos'])
-            ->when($category?->hub_part_key && $request->user()->hasPanel('instances') && $request->user()->hasPermission('instances', 'read'),
+            ->when($category?->hub_part_key && $canViewInstances,
                 fn ($query) => $query->withCount([
                     'instances as available_count' => fn ($q) => $q->where('status', 'stored')->doesntHave('hubs')->doesntHave('blockingIssues'),
                     'instances as installed_count' => fn ($q) => $q->has('hubs'),
@@ -41,19 +46,21 @@ class DeviceModelController extends Controller
             ->when($category, fn ($query) => $query->whereIn('category_id', $category->descendantIds($categories)))
             ->orderBy('category_id')->orderBy('sort_order')->orderBy('id')
             ->get();
-        foreach ($allModels as $model) {
-            $model->setRelation('protocolEntry', $protocols->get($model->protocol));
+
+        $validator = null;
+        $version = null;
+        if ($request->header('X-Pro-Panel') === '1' && ! $selectedModel
+            && ! $request->session()->hasOldInput() && ! $request->session()->hasAny(['status', 'errors', 'error'])) {
+            $version = $this->listVersion($request, $allModels, $categories, $protocols, $canUpdate, $canViewInstances);
+            $tag = hash('sha256', serialize([$version, $request->user()->id, $request->session()->token()]));
+            $validator = response('', 200, ['Cache-Control' => 'private, no-store'])->setEtag($tag, true);
+            if ($validator->isNotModified($request)) {
+                return $validator;
+            }
         }
+
         if ($selectedModel) {
             $selectedModel = $allModels->find($selectedModel->id) ?? $selectedModel->load(['offers', 'photos']);
-        }
-        foreach ($allModels->groupBy('category_id') as $siblings) {
-            $siblings = $siblings->values();
-            $count = $siblings->count();
-            foreach ($siblings as $i => $item) {
-                $item->canMoveUp = $i > 0;
-                $item->canMoveDown = $i < $count - 1;
-            }
         }
 
         $categoryPath = [];
@@ -61,14 +68,83 @@ class DeviceModelController extends Controller
             $categoryPath[$node->id] = $node;
         }
 
-        return view('pro.catalog.models_index', [
+        $data = [
+            'canUpdate' => $canUpdate,
+            'canViewInstances' => $canViewInstances,
             'models' => $allModels,
             'protocols' => $protocols,
             'selectedCategory' => $selectedCategory,
             'categoryPath' => array_reverse($categoryPath),
             'selectedModel' => $selectedModel,
             'categories' => $categories,
-        ]);
+        ];
+        if ($request->header('X-Pro-Panel') === 'mobile') {
+            return view('pro.mobile.models', $data);
+        }
+        $data['tableRows'] = $this->tableRows($data, $version);
+        $view = view('pro.catalog.models_index', $data);
+
+        return $validator ? $validator->setContent($view) : $view;
+    }
+
+    // Проверяем снимок до Blade. Сравнение по updated_at пропустило бы правки в ту же секунду.
+    private function listVersion(Request $request, Collection $models, Collection $categories, Collection $protocols, bool $canUpdate, bool $canViewInstances): string
+    {
+        $hash = hash_init('sha256');
+        hash_update($hash, serialize([
+            $request->fullUrl(), asset(''), filemtime(__FILE__),
+            $canUpdate, $canViewInstances, DeviceModel::SEGMENTS, now('Europe/Moscow')->toDateString(),
+            is_dir(public_path('build/catalog')) ? filemtime(public_path('build/catalog')) : null,
+        ]));
+        foreach (['layout', 'catalog/models_index', 'catalog/_model_rows', 'catalog/_model_card', 'catalog/_model_form',
+            'catalog/_category_options', 'catalog/_offers', 'catalog/_offer_fields', 'catalog/_shop_logo'] as $template) {
+            hash_update($hash, (string) filemtime(resource_path("views/pro/$template.blade.php")));
+        }
+        foreach ([$models, $categories, $protocols, app(MarketplaceDirectory::class)->entries] as $rows) {
+            foreach ($rows as $row) {
+                hash_update($hash, serialize($row->getRawOriginal()));
+                // Загруженные связи: предложения, фотографии, домены магазинов.
+                foreach ($row->getRelations() as $related) {
+                    foreach ($related as $item) {
+                        hash_update($hash, serialize($item->getRawOriginal()));
+                    }
+                }
+            }
+        }
+
+        return hash_final($hash);
+    }
+
+    private function tableRows(array $data, ?string $version): string
+    {
+        $models = $data['models'];
+        // По одной версии на категорию и набор прав. Формы, токены и карточки остаются вне кеша.
+        $cacheable = $version && $models->count() >= 40 && function_exists('gzencode');
+        if ($cacheable) {
+            $key = 'catalog.rows.'.($data['selectedCategory'] ?? 'all').'.'.(int) $data['canUpdate'].(int) $data['canViewInstances'];
+            $cached = Cache::get($key);
+            if (($cached['version'] ?? null) === $version) {
+                return gzdecode(base64_decode($cached['html']));
+            }
+        }
+
+        // Модели упорядочены по категории, границы группы видны по соседним строкам.
+        foreach ($models as $i => $model) {
+            $model->setRelation('protocolEntry', $data['protocols']->get($model->protocol));
+            if ($data['canUpdate']) {
+                $model->canMoveUp = $i > 0 && $models[$i - 1]->category_id === $model->category_id;
+                $model->canMoveDown = isset($models[$i + 1]) && $models[$i + 1]->category_id === $model->category_id;
+            }
+        }
+        $data['thumbnails'] = DevicePhoto::thumbnails();
+        $html = view('pro.catalog._model_rows', $data)->render();
+        // Убираем текстовые узлы между ячейками, оставляем пробелы между ссылками магазинов.
+        $html = preg_replace(['~>\s+<(?=/?(?:tr|td)\b)~', '~>\s+<~'], ['><', '> <'], $html);
+        if ($cacheable) {
+            Cache::put($key, ['version' => $version, 'html' => base64_encode(gzencode($html, 1))], 600);
+        }
+
+        return $html;
     }
 
     private function protocols()

@@ -1,4 +1,5 @@
 import qrcode from 'qrcode-generator';
+import { updateTableWindow } from './table-window.js';
 
 export function numberQr(number) {
     const qr = qrcode(0, 'M');
@@ -71,7 +72,7 @@ export function bindInstances(pane, previous) {
     }));
     const rows = [...stock.querySelectorAll('tr[data-unit]')];
     const boxes = rows.map(row => row.querySelector('[data-print-number]'));
-    const searchText = rows.map(row => (row.textContent + ' ' + row.dataset.extra).toLowerCase());
+    let searchText;
     if (previous) {
         search.value = previous.querySelector('[data-search]').value;
         model.value = previous.querySelector('[data-model-filter]').value;
@@ -85,17 +86,28 @@ export function bindInstances(pane, previous) {
     }
     function apply() {
         const query = search.value.toLowerCase().trim();
+        if (query) searchText ??= rows.map(row => (row.textContent + ' ' + row.dataset.extra).toLowerCase());
+        const kind = model.value, group = purpose.value, place = warehouse?.value, status = stage.value;
         let count = 0;
+        let checked = 0;
+        let changed = false;
         for (const [i, row] of rows.entries()) {
-            const hidden = (model.value && row.dataset.kind !== model.value)
-                || (purpose.value && row.dataset.purpose !== purpose.value)
-                || (warehouse?.value && row.dataset.warehouse !== warehouse.value)
-                || (stage.value && row.dataset.stage !== stage.value)
+            const hidden = (kind && row.dataset.kind !== kind)
+                || (group && row.dataset.purpose !== group)
+                || (place && row.dataset.warehouse !== place)
+                || (status && row.dataset.stage !== status)
                 || (problems.checked && !Number(row.dataset.problems))
-                || !searchText[i].includes(query);
-            if (row.hidden !== hidden) row.hidden = hidden;
-            if (!hidden) count++;
+                || (!!query && !searchText[i].includes(query));
+            if (row.hidden !== hidden) {
+                row.hidden = hidden;
+                changed = true;
+            }
+            if (!hidden) {
+                count++;
+                if (boxes[i].checked) checked++;
+            }
         }
+        if (changed) updateTableWindow(pane);
         const add = stock.querySelector('[data-new-instance]');
         if (add) {
             const url = new URL(add.href);
@@ -105,7 +117,6 @@ export function bindInstances(pane, previous) {
         }
         stock.querySelector('[data-total]').textContent = '(' + count + ')';
         stock.querySelector('[data-stock-empty]').hidden = !!count;
-        const checked = selected().length;
         all.checked = count > 0 && checked === count;
         all.indeterminate = checked > 0 && checked < count;
         all.disabled = !count;

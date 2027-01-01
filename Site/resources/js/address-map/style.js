@@ -28,7 +28,7 @@ export const layerAnchors = { fill: 'building', line: 'detail-place', symbol: 'h
 export const empty = { type: 'FeatureCollection', features: [] };
 export const russiaView = { bounds: [16, 40, 195, 82], padding: 18 };
 
-export function mapStyle(release, { theme, selection = true, regionBoundaries, regionAreas, countryOutline, regionalOverview } = {}) {
+export function mapStyle(release, { theme, selection = true, regionBoundaries, regionAreas, countryMask, regionalOverview } = {}) {
     const palette = palettes[theme] ?? palettes.light;
     const halo = { 'text-color': palette.settlement, 'text-halo-color': palette.halo, 'text-halo-width': 1.4 };
     const withRegional = (layer, paint = layer.paint) => regionalOverview
@@ -48,12 +48,14 @@ export function mapStyle(release, { theme, selection = true, regionBoundaries, r
             } : {}),
             ...(regionBoundaries ? { regions: { type: 'geojson', data: regionBoundaries, maxzoom: 8 } } : {}),
             ...(regionAreas ? { 'region-areas': { type: 'geojson', data: regionAreas, maxzoom: 8 } } : {}),
-            ...(countryOutline ? { country: { type: 'geojson', data: countryOutline, maxzoom: 8 } } : {}),
+            ...(countryMask ? { country: { type: 'geojson', data: countryMask, maxzoom: 18 } } : {}),
             ...(selection ? { selection: { type: 'geojson', data: empty } } : {}),
         },
         layers: [
             { id: 'background', type: 'background', paint: { 'background-color': palette.sea } },
-            { id: 'land', type: 'fill', source: 'overview', 'source-layer': 'land',
+            { id: 'land', type: 'fill', ...(countryMask
+                ? { source: 'country', filter: ['==', ['get', 'kind'], 'land'] }
+                : { source: 'overview', 'source-layer': 'land' }),
                 paint: { 'fill-color': palette.land, 'fill-antialias': false } },
             ...(regionAreas ? [{
                 id: regionAreaLayer, type: 'fill', source: 'region-areas', maxzoom: 9,
@@ -70,12 +72,6 @@ export function mapStyle(release, { theme, selection = true, regionBoundaries, r
                 paint: { 'fill-color': palette.water, 'fill-antialias': false } },
             ...withRegional({ id: 'local-water', type: 'fill', source: 'detail', 'source-layer': 'local_water',
                 paint: { 'fill-color': palette.water, 'fill-antialias': false } }),
-            ...(countryOutline ? [{
-                id: 'country-outline', type: 'line', source: 'country', maxzoom: 10,
-                layout: { 'line-join': 'round' },
-                paint: { 'line-color': palette.country, 'line-opacity': 0.9,
-                    'line-width': ['interpolate', ['linear'], ['zoom'], 0, 1.4, 5, 2] },
-            }] : []),
             ...withRegional({ id: 'river', type: 'line', source: 'detail', 'source-layer': 'river',
                 paint: { 'line-color': palette.river, 'line-width': 1.3 } }),
             ...withRegional({ id: 'main-road', type: 'line', source: 'detail', 'source-layer': 'main_road',
@@ -88,11 +84,16 @@ export function mapStyle(release, { theme, selection = true, regionBoundaries, r
                 paint: { 'line-color': palette.street, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.8, 18, 3] } },
             { id: 'building', type: 'fill', source: 'detail', 'source-layer': 'building', minzoom: 13,
                 paint: { 'fill-color': palette.building, 'fill-outline-color': palette.outline } },
-            ...[[0, 4, 2], [4, 6, 5], [6, 10, 10]].map(([minzoom, maxzoom, rank]) => ({
+            ...(countryMask ? [{
+                id: 'country-place', type: 'symbol', source: 'country', maxzoom: 10,
+                filter: ['all', ['==', ['get', 'kind'], 'place'], ['<=', ['get', 'from'], ['zoom']]],
+                layout: text('name', 12, { 'symbol-sort-key': ['get', 'rank'], 'text-anchor': ['get', 'anchor'] }),
+                paint: halo,
+            }] : [[0, 4, 2], [4, 6, 5], [6, 10, 10]].map(([minzoom, maxzoom, rank]) => ({
                 id: `overview-place-${rank}`, type: 'symbol', source: 'overview', 'source-layer': 'place',
                 minzoom, maxzoom, filter: ['<=', ['get', 'rank'], rank],
                 layout: text('name', 12, { 'symbol-sort-key': ['get', 'rank'] }), paint: halo,
-            })),
+            }))),
             ...withRegional({ id: 'detail-place', type: 'symbol', source: 'detail', 'source-layer': 'settlement',
                 ...(selection ? {} : { filter: ['<=', ['get', 'rank'], ['step', ['zoom'], 1, 8, 2, 11, 3, 12, 4, 13, 5]] }),
                 layout: text('name', 13, { 'symbol-sort-key': ['get', 'rank'] }), paint: halo }),
@@ -103,6 +104,15 @@ export function mapStyle(release, { theme, selection = true, regionBoundaries, r
             })),
             { id: 'house-number', type: 'symbol', source: 'detail', 'source-layer': 'house_number', minzoom: houseNumberZoom,
                 layout: text('number', 11), paint: { ...halo, 'text-color': palette.number } },
+            ...(countryMask ? [{
+                id: 'country-mask', type: 'fill', source: 'country', filter: ['==', ['get', 'kind'], 'mask'],
+                paint: { 'fill-color': palette.sea, 'fill-antialias': false },
+            }, {
+                id: 'country-outline', type: 'line', source: 'country', filter: ['==', ['get', 'kind'], 'outline'],
+                layout: { 'line-join': 'round' },
+                paint: { 'line-color': palette.country, 'line-opacity': 0.9,
+                    'line-width': ['interpolate', ['linear'], ['zoom'], 0, 1.4, 5, 2] },
+            }] : []),
             ...(selection ? [
                 { id: 'selection-fill', type: 'fill', source: 'selection',
                     filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#cc4c32', 'fill-opacity': 0.28 } },

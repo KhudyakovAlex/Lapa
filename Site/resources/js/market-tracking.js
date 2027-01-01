@@ -1,7 +1,6 @@
-import { reconcile, request } from './purchases.js';
-import { catalogIndex, reviewRows, suggestions } from './purchase-matching.js';
+import { loadMatching, request } from './market-api.js';
 
-const interval = 30 * 60 * 1000;
+const interval = 24 * 60 * 60 * 1000;
 
 export function observations(imported, rows) {
     const matches = new Map();
@@ -212,7 +211,9 @@ export function trackPurchases(shell, base, checkAccount, notify) {
                 }
                 if (discover) {
                     stage('reconcile');
-                    const catalog = await request(base + '/' + id + '/purchases');
+                    const [catalog, { catalogIndex, reviewRows, suggestions, reconcile }] = await Promise.all([
+                        request(base + '/' + id + '/purchases'), loadMatching(),
+                    ]);
                     if (catalog.key !== key || !setting(id)?.discover) return;
                     const rows = await reviewRows([user, data.shop, key], catalogIndex(data.shop, catalog.offers), catalog.imported, result.rows, localStorage, catalog.rules);
                     if (catalog.reconcile) {

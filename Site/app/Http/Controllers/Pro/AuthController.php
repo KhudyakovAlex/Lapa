@@ -32,7 +32,7 @@ class AuthController extends Controller
 
         $request->session()->regenerate();
 
-        return redirect()->intended(route('pro.dashboard'));
+        return redirect()->intended(route($request->boolean('standalone') ? 'pro.app' : 'pro.dashboard'));
     }
 
     public function logout(Request $request)

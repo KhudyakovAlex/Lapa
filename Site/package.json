@@ -3,12 +3,13 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "build": "vite build && npm run build:receipt",
+        "build": "vite build && node tools/client-icons.mjs && node tools/pro-icons.mjs && node tools/catalog-thumbnails.mjs && npm run build:receipt",
         "build:receipt": "vite build --config vite.receipt.config.js",
         "test:purchase-flow": "node --test tests/Integration/purchase-flow.test.js",
         "dev": "vite"
     },
     "devDependencies": {
+        "@napi-rs/canvas": "1.2.1",
         "@tailwindcss/vite": "^4.0.0",
         "concurrently": "^10.0.3",
         "laravel-vite-plugin": "^3.1",

@@ -15,11 +15,6 @@
 
     RewriteEngine On
 
-    # Временная главная до появления клиентского квиза.
-    RewriteCond %{REQUEST_METHOD} ^(GET|HEAD)$
-    RewriteCond %{DOCUMENT_ROOT}/index.html -f
-    RewriteRule ^$ index.html [L]
-
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]

@@ -24,7 +24,9 @@ class MarketplaceController extends Controller
         $accounts = DB::table('marketplace_accounts')->where('user_id', $user->id)
             ->orderBy('id')->get()->groupBy('shop');
 
-        return response()->view('pro.marketplaces', [
+        $mobilePurchases = $request->header('X-Pro-Panel') === 'mobile' && ! $request->boolean('accounts');
+
+        return response()->view($mobilePurchases ? 'pro.mobile.purchases' : 'pro.marketplaces', [
             'shops' => $this->shops(),
             'accounts' => $accounts,
             'canUpdate' => $user->hasPermission('marketplaces', 'update'),

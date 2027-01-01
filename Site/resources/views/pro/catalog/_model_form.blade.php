@@ -18,14 +18,13 @@
     <div class="two-col">
         <div class="field">
             <label for="category_id">Категория</label>
-            <select id="category_id" name="category_id">
+            <select id="category_id" name="category_id" @if (!empty($previewCard)) data-category-id="{{ $selectedCategory }}" @endif>
                 @if (! $selectedCategory || $categories->firstWhere('id', $selectedCategory)?->hub_part_key === 'root')
                     <option value="">Выберите категорию или тип комплектующего</option>
                 @endif
-                @foreach ($categories as $category)
-                    @continue($category->hub_part_key === 'root')
-                    <option value="{{ $category->id }}" @selected((string) old('category_id', $selectedCategory) === (string) $category->id)>{{ $category->hub_part_key ? 'Хаб · ' : '' }}{{ $category->title }}</option>
-                @endforeach
+                @if (empty($previewCard))
+                    @include('pro.catalog._category_options', ['currentCategory' => (string) old('category_id', $selectedCategory)])
+                @endif
             </select>
         </div>
         <div class="field">

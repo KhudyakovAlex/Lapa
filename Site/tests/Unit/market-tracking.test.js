@@ -6,6 +6,7 @@ import { observations } from '../../resources/js/market-tracking.js';
 import { catalogIndex, reconciliation, reviewRows, suggestions } from '../../resources/js/purchase-matching.js';
 
 const source = readFileSync(new URL('../../extension/purchases.js', import.meta.url), 'utf8');
+const day = 24 * 60 * 60 * 1000;
 
 test('Фоновый импорт повторно проверяет аккаунт и статус, не отправляет личные строки', async () => {
     const callbacks = new Map(), posts = [], messages = [], journal = [];
@@ -19,7 +20,7 @@ test('Фоновый импорт повторно проверяет аккау
     const item = { line_key: 'known', seller: 'Поставщик', product_id: '123', title: 'Лампа', status: 'В пути', amount: '300', quantity: 1 };
     let now = 0, attempt = 0;
     const context = {
-        catalogIndex, suggestions, reviewRows, reconciliation, localStorage: storage,
+        loadMatching: async () => context, catalogIndex, suggestions, reviewRows, reconciliation, localStorage: storage,
         Date: class extends Date { static now() { return now; } },
         document: { documentElement: { dataset: { lapaTracking: '1', lapaDiscovery: '1' } }, addEventListener() {} },
         window: { addEventListener() {} }, setInterval: (fn, ms) => callbacks.set(ms, fn),
@@ -52,7 +53,7 @@ test('Фоновый импорт повторно проверяет аккау
         return { key, rows: [{ ...item, status: attempt === 2 ? 'Отменён' : item.status }] };
     }, message => messages.push(message));
     for (let i = 1; i <= 3; i++) {
-        now += 30 * 60000;
+        now += day;
         await callbacks.get(60000)();
         assert.equal(posts.length, i === 3 ? 1 : 0);
     }
@@ -73,7 +74,7 @@ test('Поиск работает без прежних закупок, оста
     const popup = { dataset: { url: '/alerts' }, hidePopover() {}, replaceChildren() {} };
     const shell = { dataset: { user: '7' }, querySelector: key => key === '#market-alerts' ? popup : null };
     const context = {
-        catalogIndex, suggestions, reviewRows: (scope, index, imported, rows) => reviewRows(scope, index, imported, rows, storage),
+        loadMatching: async () => context, catalogIndex, suggestions, reviewRows: (scope, index, imported, rows) => reviewRows(scope, index, imported, rows, storage),
         localStorage: storage, Date: class extends Date { static now() { return now; } },
         document: { documentElement: { dataset: { lapaTracking: '1', lapaDiscovery: '1' } }, addEventListener() {} },
         window: { addEventListener() {} }, setInterval: (fn, ms) => callbacks.set(ms, fn),
@@ -100,6 +101,9 @@ test('Поиск работает без прежних закупок, оста
     await callbacks.get(60000)();
     now += 30 * 60000;
     await callbacks.get(60000)();
+    assert.equal(scans.length, 1);
+    now += day - 30 * 60000;
+    await callbacks.get(60000)();
     assert.deepEqual(scans, [['current', true, 'wb'], ['current', true, 'wb']]);
     assert.equal(requests.some(([, payload]) => payload), false);
     assert.deepEqual(JSON.parse(storage[name]).pending, ['known']);
@@ -107,7 +111,7 @@ test('Поиск работает без прежних закупок, оста
     assert.equal(messages.length, 1);
 });
 
-test('Таймер проверяет только включённое подключение владельца каждые 30 минут и пропускает чужой вход', async () => {
+test('Таймер раз в сутки проверяет только включённое подключение владельца и пропускает чужой вход', async () => {
     let now = 100000000;
     const callbacks = new Map(), posts = [], scans = [];
     const storage = {
@@ -151,7 +155,7 @@ test('Таймер проверяет только включённое подк
     assert.deepEqual(scans, [['current', 'ozon', 1]]);
     assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ connection_key: 'current',
         rows: [{ line_key: 'confirmed', status_revision: 2, status: 'В пути' }] }]);
-    now += 29 * 60000;
+    now += day - 60000;
     await poll();
     assert.equal(scans.length, 1);
     now += 60000;
@@ -159,7 +163,7 @@ test('Таймер проверяет только включённое подк
     assert.equal(scans.length, 2);
     assert.equal(posts.length, 1);
     tracker.forget('current');
-    now += 31 * 60000;
+    now += day;
     await poll();
     assert.equal(scans.length, 2);
 });

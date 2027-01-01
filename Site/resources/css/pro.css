@@ -1,3 +1,4 @@
+@import './map-pins.css';
 body { --canvas:#111419; --surface:#1c2028; --line:#313743; --muted:#9aa6b8; --text:#e3e8f0; --accent:#ff845d;
     background:var(--canvas); color:var(--text); color-scheme:dark; font:13px/1.45 "Segoe UI",sans-serif; }
 #workspace { --pro-scale:1; --pro-dock-padding:8px; --pro-tab-bar-height:35px;
@@ -35,6 +36,7 @@ nav details summary:hover { background:#2b313c; color:white; }
 header button,nav button { background:none; border:none; font:inherit; cursor:pointer; color:inherit; }
 nav a,nav button,header button,header .client-link { padding:7px 9px; border-radius:5px; color:#c6cedb; }
 header .client-link { white-space:nowrap; }
+header .mobile-link { display:none; }
 nav button { width:100%; text-align:left; overflow-wrap:anywhere; }
 nav a.opened::after { content:''; margin-left:auto; width:5px; height:5px; border-radius:50%; background:var(--accent); }
 nav a.active,nav a:hover,nav button:hover,header button:hover,header .client-link:hover { background:#2b313c; color:white; }
@@ -74,9 +76,6 @@ nav a.active,nav a:hover,nav button:hover,header button:hover,header .client-lin
     color:var(--text); font-size:13px; line-height:17px; cursor:pointer;
 }
 .pane[data-panel="map"] main:has(.map-layers) .am-map-message { top:46px; }
-[data-pin-type="warehouse"] { --pin-color:#ff935c; }
-[data-pin-type="order"] { --pin-color:#ef9cfa; }
-[data-pin-type="order-history"] { --pin-color:#abb3c6; }
 .pane [data-order-form] [hidden] { display:none; }
 .pane [data-works] { flex:1 1 190px; }
 .pane [data-works] label { display:inline-flex; align-items:center; gap:5px; margin:4px 0; }
@@ -85,9 +84,6 @@ nav a.active,nav a:hover,nav button:hover,header button:hover,header .client-lin
 .pane input[name="reason"] { min-width:0; max-width:100%; }
 .pane td[data-pin-type="order"] a { color:var(--pin-color); }
 .pane[data-panel="map"] main:has(.map-layers label:nth-child(5)) .am-map-message { top:132px; }
-[data-pin-type="courier"] { --pin-color:#55dfaa; }
-[data-pin-type="electrician"] { --pin-color:#ffd653; }
-[data-pin-type="engineer"] { --pin-color:#80bcff; }
 .pane .map-layers input { margin:0; accent-color:var(--pin-color); cursor:pointer; }
 .pane .map-layers label:has(input:not(:checked)) { color:var(--muted); }
 .pane .map-layers label:hover { background:#ffffff0a; }
@@ -120,42 +116,6 @@ nav a.active,nav a:hover,nav button:hover,header button:hover,header .client-lin
 }
 #workspace .warehouse-focus:is(:hover,:focus-visible) { background:#442f2b; color:#ffb295; }
 .pane .service-action.warehouse-focus svg.lucide { width:17px; height:17px; }
-/* Масштабируем только контуры. Позицию и transform метки задаёт движок карты. */
-.pane [data-pro-map] .object-pin {
-    --pin-scale:calc(2 / 3); --pin-height:50px;
-    display:block; isolation:isolate; box-sizing:border-box;
-    width:calc(40px * var(--pin-scale)); height:calc(var(--pin-height) * var(--pin-scale));
-    margin:0; padding:0; border:0; text-align:center; text-decoration:none;
-    color:#111b26; font:750 11px/26px "Segoe UI",sans-serif; font-variant-numeric:tabular-nums;
-    filter:drop-shadow(0 1px 2px #0009); cursor:pointer;
-}
-.pane [data-pro-map] .am-house-numbers .object-pin { translate:0 -10px; }
-.pane [data-pro-map] .object-pin::before,
-.pane [data-pro-map] .object-pin::after {
-    content:""; position:absolute; top:0; left:0; z-index:-1;
-    width:40px; height:var(--pin-height); scale:var(--pin-scale); transform-origin:0 0;
-    clip-path:path("M20 50 C17 45 0 32 0 20 A20 20 0 1 1 40 20 C40 32 23 45 20 50 Z");
-    background:#fff;
-}
-.pane [data-pro-map] .object-pin::after {
-    background:var(--pin-color,#ddd); transform:translate(2px,2px) scale(.9);
-}
-.pane [data-pro-map] .object-pin[data-pin-type="warehouse"] {
-    --pin-height:56px;
-}
-.pane [data-pro-map] .object-pin[data-pin-type="warehouse"]::before {
-    clip-path:path("M0 0 H40 V40 H30 L20 56 L10 40 H0 Z");
-}
-.pane [data-pro-map] .object-pin[data-pin-type="warehouse"]::after {
-    clip-path:path("M2 2 H38 V38 H29 L20 52 L11 38 H2 Z");
-    transform:none;
-}
-.pane [data-pro-map] a.object-pin:is(:hover,:focus-visible) {
-    z-index:2; color:#111b26; text-decoration:none; filter:drop-shadow(0 1px 5px #000) brightness(1.12);
-}
-.pane [data-pro-map] .object-preview { pointer-events:none; }
-.pane [data-pro-map] .object-preview::before { background:#28303a; }
-.pane [data-pro-map] .object-preview::after { outline:2px dashed white; outline-offset:-5px; }
 .pane [data-pro-map] .am-panel :is(label,summary,h3,p) { color:var(--am-ink); }
 .pane [data-pro-map] .am-query { color:var(--am-ink); background:white; max-width:none; }
 .pane main,.pane .card,fieldset { max-width:none; padding:0; margin:0; border:0; background:none; min-width:0; }
@@ -168,6 +128,8 @@ nav a.active,nav a:hover,nav button:hover,header button:hover,header .client-lin
 .directory-table textarea { min-width:165px; }
 .directory-table select { width:auto; }
 .pane th,.pane td { border-color:var(--line); padding:8px; vertical-align:middle; }
+.pane table .table-gap { overflow-anchor:none; }
+.pane table .table-gap > td { padding:0; border:0; background:transparent; }
 .pane th { background:#252b35; color:var(--muted); font-weight:600; white-space:nowrap; }
 .table-sort { border:0; background:none; padding:0; width:100%; text-align:inherit; font:inherit; color:inherit; cursor:pointer; }
 .table-sort::after { content:'↕'; display:inline-block; margin-left:4px; opacity:.45; }
@@ -175,7 +137,7 @@ nav a.active,nav a:hover,nav button:hover,header button:hover,header .client-lin
 .table-sort:is(:hover,:focus-visible)::after { opacity:1; }
 th[aria-sort="ascending"] .table-sort::after { content:'↑'; opacity:1; }
 th[aria-sort="descending"] .table-sort::after { content:'↓'; opacity:1; }
-.model-move[hidden],.segment-filtered .model-move { display:none; }
+.models-table:has(th[aria-sort]) .model-move,.segment-filtered .model-move { display:none; }
 .pane tr:hover,.pane .tree-cat summary:hover { background:#272e39; }
 .pane .selected { background:#303342; }
 .pane a { color:#a3caff; text-decoration:none; }
@@ -309,6 +271,7 @@ th[aria-sort="descending"] .table-sort::after { content:'↓'; opacity:1; }
 .pane .models-table td.offer-stat { white-space:nowrap; }
 .pane .photo-add,.pane .photo-preview { border-color:#515e73; }
 @media(max-width:760px) {
+    header .mobile-link { display:flex; }
     #workspace { grid-template-columns:0 minmax(0,1fr); }
     #workspace nav { display:none; }
     #workspace.collapsed nav { display:block; z-index:100; grid-row:2; grid-column:1; width:196px; }
@@ -395,19 +358,3 @@ details[open] > .offer-summary::before { transform:rotate(90deg); }
 .stock-label { text-align:center; font:bold 11px monospace; color:black; background:white; padding:0 4px 5px; }
 .stock-label svg { display:block; width:86px; height:86px; margin:auto; }
 .qr-print .stock-label { margin-bottom:4px; }
-#stock-print { display:none; }
-@media print {
-    @page stock-labels { size:A4 portrait; margin:8mm 4mm; }
-    body:has(#stock-print),html:has(#stock-print) { height:auto; overflow:visible; background:white; margin:0; }
-    body:has(#stock-print) > :not(#stock-print) { display:none !important; }
-    /* Восемь этикеток в ряду и девять рядов на A4. */
-    #stock-print {
-        page:stock-labels; display:block; width:200mm; margin:auto;
-        font-size:0; line-height:0; orphans:1; widows:1;
-    }
-    #stock-print .stock-label {
-        display:inline-block; vertical-align:top; break-inside:avoid;
-        width:25mm; height:31mm; padding:0; font-size:10pt; line-height:4mm;
-    }
-    #stock-print svg { width:25mm; height:25mm; }
-}

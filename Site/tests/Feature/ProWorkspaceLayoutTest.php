@@ -10,6 +10,22 @@ class ProWorkspaceLayoutTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_dashboard_includes_only_own_layouts_as_inert_json(): void
+    {
+        $alice = User::factory()->create(['login' => 'alice']);
+        $bob = User::factory()->create(['login' => 'bob']);
+        $name = 'Моя </script><script>1</script>';
+        $this->actingAs($alice)->postJson('/pro/layouts', ['name' => $name, 'state' => $this->state(640)])
+            ->assertCreated();
+
+        $html = $this->get('/pro')->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertDontSee('</script><script>1</script>', false)->getContent();
+        $this->assertSame(1, preg_match('~<script type="application/json" id="initial-layouts">(.*?)</script>~s', $html, $match));
+        $this->assertSame($this->getJson('/pro/layouts')->json(), json_decode($match[1], true, flags: JSON_THROW_ON_ERROR));
+        $this->get('/pro', ['X-Pro-Panel' => '1'])->assertOk()->assertDontSee('initial-layouts');
+        $this->actingAs($bob)->get('/pro')->assertOk()->assertSee('"personal":[]', false);
+    }
+
     public function test_named_layouts_are_private_and_can_be_replaced(): void
     {
         $alice = User::factory()->create(['login' => 'alice']);
@@ -72,7 +88,8 @@ class ProWorkspaceLayoutTest extends TestCase
         $this->actingAs(User::factory()->create());
         $this->get('/pro')->assertOk()->assertSee('data-key="map"', false);
         $this->get('/pro/map', ['X-Pro-Panel' => '1'])->assertOk()
-            ->assertSee('data-route="pro.map"', false)->assertSee('data-pro-map', false);
+            ->assertSee('data-route="pro.map"', false)->assertSee('data-pro-map', false)
+            ->assertSee('data-country-mask="/address-map/regions/', false);
 
         $state = $this->state(640);
         $group = &$state['layout']['grid']['root']['data'][0]['data'];
