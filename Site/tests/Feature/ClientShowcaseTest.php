@@ -6,6 +6,23 @@ use Tests\TestCase;
 
 class ClientShowcaseTest extends TestCase
 {
+    public function test_guest_can_preview_both_installation_paths_on_every_showcase_page(): void
+    {
+        $this->withoutVite();
+        foreach (['/', '/komplekt/1', '/komplekt/2', '/komplekt/3', '/komplekt/house'] as $url) {
+            $page = $this->get($url)->assertOk()
+                ->assertSeeInOrder([
+                    'Путь к вашему умному дому', 'Демо', 'Установлю сам', 'Под ключ',
+                    'Выбор комплекта', 'Оплата', 'Комплектация', 'Настройка и проверка',
+                    'Доставка', 'Установка', 'Дом работает!', '1 из 7 · Выбор комплекта',
+                ])
+                ->assertSee('На первом выезде')->assertSee('На втором выезде')
+                ->assertSee('Посмотреть этапы в демо');
+            $this->assertSame(7, substr_count($page->getContent(), 'data-step="'));
+            $this->assertSame(1, substr_count($page->getContent(), 'aria-current="step"'));
+        }
+    }
+
     public function test_guest_can_go_straight_to_a_price_or_a_turnkey_request(): void
     {
         $this->withoutVite()->get('/')->assertOk()

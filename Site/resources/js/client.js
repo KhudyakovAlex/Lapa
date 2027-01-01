@@ -1,18 +1,56 @@
 import '../css/client.css';
 import { createIcons, Smartphone, Play, Sunrise, Sunset, Moon, ArrowUpRight, ArrowRight,
     ArrowLeft, SlidersHorizontal, Lightbulb, PackageOpen, House, Sofa, BedDouble, ToyBrick,
-    CookingPot, DoorOpen, Bath, Footprints, BedSingle } from 'lucide';
+    CookingPot, DoorOpen, Bath, Footprints, BedSingle, CreditCard, ListChecks, Truck, Wrench } from 'lucide';
 import { quote, roomPrice } from './client-quote';
 
 createIcons({ icons: { Smartphone, Play, Sunrise, Sunset, Moon, ArrowUpRight, ArrowRight,
     ArrowLeft, SlidersHorizontal, Lightbulb, PackageOpen, House, Sofa, BedDouble, ToyBrick,
-    CookingPot, DoorOpen, Bath, Footprints, BedSingle } });
+    CookingPot, DoorOpen, Bath, Footprints, BedSingle, CreditCard, ListChecks, Truck, Wrench } });
 
 const find = selector => document.querySelector(selector);
 const money = value => new Intl.NumberFormat('ru-RU', { useGrouping: 'always' }).format(value) + ' ₽';
 const difference = value => (value > 0 ? '+' : '') + money(value);
 const offer = find('#offer');
 const summary = () => find('h1').textContent + ' · ' + find('.sum').textContent;
+
+function bindJourney() {
+    const steps = [...document.querySelectorAll('#journey [data-step]')];
+    const modes = document.querySelectorAll('#journey [data-mode]');
+    const prev = find('[data-prev]');
+    const next = find('[data-next]');
+    let current = 0;
+    let mode = 'self';
+
+    function show(index, installation = mode) {
+        current = index;
+        mode = installation;
+        const step = steps[current];
+        for (const button of modes) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+        steps.forEach((button, i) => {
+            button.closest('li').classList.toggle('done', i < current);
+            if (i === current) button.setAttribute('aria-current', 'step');
+            else button.removeAttribute('aria-current');
+        });
+        find('[data-stage]').textContent = (current + 1) + ' из ' + steps.length + ' · ' + step.getAttribute('aria-label');
+        find('[data-explanation]').textContent = step.dataset[mode];
+        find('[data-devices]').hidden = !offer || mode !== 'self' || step.dataset.step !== 'testing';
+        prev.disabled = current === 0;
+        next.disabled = current === steps.length - 1;
+    }
+
+    steps.forEach((step, index) => step.onclick = () => show(index));
+    for (const button of modes) button.onclick = () => show(current, button.dataset.mode);
+    prev.onclick = () => show(current - 1);
+    next.onclick = () => show(current + 1);
+    return visit => {
+        show(visit ? 0 : 1, visit ? 'turnkey' : 'self');
+        steps[current].focus({ preventScroll: true });
+        find('#journey').scrollIntoView();
+    };
+}
+
+const preview = bindJourney();
 
 document.querySelectorAll('[data-open]').forEach(button => {
     button.onclick = () => document.getElementById(button.dataset.open).showModal();
@@ -62,6 +100,11 @@ document.querySelectorAll('[data-request]').forEach(button => {
             quick: 'Заказ в один клик', call: 'Обратный звонок',
         }[type];
         const visit = type === 'visit';
+        find('[data-preview]').hidden = type === 'call';
+        find('[data-preview]').onclick = () => {
+            request.close();
+            preview(visit);
+        };
         find('[data-visit]').hidden = !visit;
         find('[data-summary]').hidden = visit;
         if (!visit) find('[data-summary]').textContent = summary() + (type === 'order' ? ' + доставка 500 ₽' : '');
@@ -78,7 +121,7 @@ form.onsubmit = event => {
     event.preventDefault();
     form.hidden = true;
     find('[data-reviewed]').hidden = false;
-    find('[data-reviewed] button').focus();
+    find('[data-reviewed] button:not([hidden])').focus();
 };
 request.onclose = () => form.reset();
 
@@ -113,6 +156,9 @@ function bindOffer(saved) {
         finish.disabled = count === 0;
         if (motion.disabled) motion.checked = false;
         if (finish.disabled) finish.checked = false;
+        // В демо показываем пример частично проверенного комплекта с одним хабом.
+        const devices = 1 + count * 3 + Number(iron.checked) + Number(motion.checked);
+        find('[data-devices]').textContent = 'Подключено устройств: ' + Math.floor(devices * 0.75) + ' из ' + devices + '.';
         const total = quote(base, rooms.length, count, {
             iron: iron.checked, motion: motion.checked, finish: finish.checked,
         });

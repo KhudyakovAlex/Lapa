@@ -25,7 +25,10 @@
         <button class="install" data-open="install"><i data-lucide="smartphone"></i>Установить приложение</button>
     </div>
 </header>
-<main class="wrap">@yield('content')</main>
+<main class="wrap">
+    @include('client.journey')
+    @yield('content')
+</main>
 <footer class="wrap">Лапа · Умный дом <a href="/#prices">Примеры комплектов ↑</a></footer>
 <dialog id="install" aria-labelledby="install-title">
     <button class="close" aria-label="Закрыть" data-close>×</button>
@@ -52,6 +55,7 @@
     </form>
     <div data-reviewed hidden>
         <p>Поля заполнены. Это предварительный просмотр, заявка не создана.</p>
+        <button class="primary" data-preview>Посмотреть этапы в демо</button>
         <button class="secondary" data-close>Вернуться к выбору</button>
     </div>
 </dialog>
