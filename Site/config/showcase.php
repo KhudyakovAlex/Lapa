@@ -3,10 +3,10 @@
 // Условные цены и состав для проверки клиентского пути, без привязки к закупкам.
 return [
     'homes' => [
-        '1' => ['title' => 'Однокомнатная квартира', 'price' => 12000, 'rooms' => ['living', 'kitchen', 'hall', 'bath']],
-        '2' => ['title' => 'Двухкомнатная квартира', 'price' => 15000, 'rooms' => ['living', 'bed', 'kitchen', 'hall', 'bath']],
-        '3' => ['title' => 'Трёхкомнатная квартира', 'price' => 20000, 'rooms' => ['living', 'bed', 'kids', 'kitchen', 'hall', 'bath']],
-        'house' => ['title' => 'Дом', 'price' => 25000, 'rooms' => ['living', 'kitchen', 'hall', 'bath', 'stairs', 'bed', 'kids', 'guest']],
+        '1' => ['label' => 'Комплект для однушки', 'title' => 'Однокомнатная квартира', 'price' => 12000, 'rooms' => ['living', 'kitchen', 'hall', 'bath']],
+        '2' => ['label' => 'Комплект для двушки', 'title' => 'Двухкомнатная квартира', 'price' => 15000, 'rooms' => ['living', 'bed', 'kitchen', 'hall', 'bath']],
+        '3' => ['label' => 'Комплект для трёшки', 'title' => 'Трёхкомнатная квартира', 'price' => 20000, 'rooms' => ['living', 'bed', 'kids', 'kitchen', 'hall', 'bath']],
+        'house' => ['label' => 'Комплект для дома', 'title' => 'Дом', 'price' => 25000, 'rooms' => ['living', 'kitchen', 'hall', 'bath', 'stairs', 'bed', 'kids', 'guest']],
     ],
     'description' => 'Два этажа, около 150 м², три спальни',
     'icons' => [

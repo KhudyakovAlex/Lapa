@@ -21,12 +21,12 @@
                 <path d="M7 32Q8 28 15 21Q21 14 27 21Q37 30 35 35Q33 41 25 38Q21 36 17 38Q5 43 7 32"/>
             </svg>Лапа
         </a>
-        <nav><a href="/#scenes">Возможности</a><a href="/#prices">Цены</a><a href="/#setup">Установка</a></nav>
+        <nav><a href="/#scenes">Возможности</a><a href="/#prices">Комплекты</a><a href="/#setup">Установка</a></nav>
         <button class="install" data-open="install"><i data-lucide="smartphone"></i>Установить приложение</button>
     </div>
 </header>
 <main class="wrap">@yield('content')</main>
-<footer class="wrap">Лапа · Умный дом <a href="/#prices">Выбрать комплект ↑</a></footer>
+<footer class="wrap">Лапа · Умный дом <a href="/#prices">Примеры комплектов ↑</a></footer>
 <dialog id="install" aria-labelledby="install-title">
     <button class="close" aria-label="Закрыть" data-close>×</button>
     <h2 id="install-title">Лапа на телефоне</h2>
@@ -38,6 +38,7 @@
 <dialog id="request" aria-labelledby="request-title">
     <button class="close" aria-label="Закрыть" data-close>×</button>
     <h2 id="request-title"></h2>
+    <p data-visit hidden>Сначала приедем, подберём оборудование и согласуем с вами стоимость. Во второй раз привезём комплект, установим и настроим его. Для заявки достаточно телефона.</p>
     <p data-summary></p>
     <p class="notice">Демонстрация. Данные не отправляются, оплата не подключена.</p>
     <form method="dialog" autocomplete="off">
@@ -45,7 +46,7 @@
         <div data-details>
             <label>Имя <input maxlength="80"></label>
             <label><span data-address></span><input maxlength="240"></label>
-            <label data-time>Удобное время выезда <input maxlength="80"></label>
+            <label data-time>Удобное время первого выезда <input maxlength="80"></label>
         </div>
         <button class="primary">Проверить данные</button>
     </form>

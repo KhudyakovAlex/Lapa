@@ -16,23 +16,17 @@
         </div>
     </section>
     <section id="prices">
-        <h2>Сколько стоит?</h2>
-        <p class="intro">В цену входят хаб, устройства и настройка для самостоятельной установки.</p>
+        <h2>Примеры комплектов</h2>
+        <p class="intro">Во всех комплектах есть автоматическое освещение с ночным режимом. В цену входят хаб, устройства и настройка.</p>
         <div class="prices">
             @foreach(config('showcase.homes') as $key => $item)
                 <a class="price" href="{{ route('offer', $key) }}">
                     @include('client.miniature')
-                    <span>{{ $item['title'] }}</span>
+                    <span>{{ $item['label'] }}</span>
                     <strong>{{ number_format($item['price'], 0, ',', ' ') }} ₽</strong>
                     <i data-lucide="arrow-up-right"></i>
                 </a>
             @endforeach
-            <button class="price custom" data-open="custom">
-                <i data-lucide="sliders-horizontal"></i>
-                <span>Свой вариант</span>
-                <strong>Рассчитать</strong>
-                <i data-lucide="arrow-up-right"></i>
-            </button>
         </div>
         <p class="note">Цены условные. Доставка и монтаж оплачиваются отдельно. Для дома взят пример с двумя этажами, площадью около 150 м² и тремя спальнями.</p>
     </section>
@@ -40,17 +34,19 @@
         <h2>Как получить у себя?</h2>
         <div class="paths">
             <article>
-                <i data-lucide="package-open"></i>
-                <h3>Установлю сам</h3>
-                <p>Мы проверим и настроим комплект, подпишем, куда что поставить. Вам останется разместить устройства по инструкции и подключить хаб.</p>
-                <a class="primary" href="#prices" data-choose>Выбрать комплект <i data-lucide="arrow-right"></i></a>
+                <i data-lucide="house"></i>
+                <h3>Сделайте всё за меня</h3>
+                <p>Приезжайте, подберите оборудование, согласуйте со мной стоимость. Затем привезите, установите и настройте.</p>
+                <div class="actions">
+                    <button class="primary" data-request="visit">Оставить заявку</button>
+                    <span><a href="tel:+712345678">+7 123 45 678</a> <small>пример</small></span>
+                </div>
             </article>
             <article>
-                <i data-lucide="house"></i>
-                <h3>Приедем и сделаем всё сами</h3>
-                <p>Обсудим вашу квартиру и стоимость, привезём оборудование, установим и вместе проверим, как всё работает.</p>
-                <div class="actions"><button class="secondary" data-request="visit">Оставить заявку</button>
-                    <a href="tel:+712345678">+7 123 45 678</a> <small>пример</small></div>
+                <i data-lucide="package-open"></i>
+                <h3>Подберу комплект и установлю сам</h3>
+                <p>Настройте, проверьте и пришлите мне комплект с инструкцией.</p>
+                <button class="primary" data-open="choose">Подобрать комплект <i data-lucide="arrow-right"></i></button>
             </article>
         </div>
     </section>
@@ -62,15 +58,21 @@
         <p class="note" data-socket hidden>Нужна умная розетка за 1 500 ₽. Она добавляется к комплекту отдельно.</p>
         <div class="actions">
             <button class="secondary" data-frame></button>
-            <a class="primary" href="#prices" data-close>Выбрать комплект</a>
+            <a class="primary" href="#setup" data-close>Хочу у себя</a>
         </div>
     </dialog>
-    <dialog id="custom" aria-labelledby="custom-title">
+    <dialog id="choose" aria-labelledby="choose-title">
         <button class="close" aria-label="Закрыть" data-close>×</button>
-        <h2 id="custom-title">Свой вариант</h2>
-        <p>Для какого жилья подбираем комплект?</p>
+        <h2 id="choose-title">Подобрать комплект</h2>
+        <a class="resume" data-resume hidden>Продолжить подбор <strong></strong></a>
+        <fieldset>
+            <legend>С чего начать?</legend>
+            <label><input type="radio" name="mode" value="ready" checked> Готовый комплект</label>
+            <label><input type="radio" name="mode" value="customize"> Свой вариант</label>
+        </fieldset>
+        <p>Для какого жилья?</p>
         @foreach(config('showcase.homes') as $key => $item)
-            <a class="secondary" href="{{ route('offer', $key) }}#customize">{{ $item['title'] }} <i data-lucide="arrow-right"></i></a>
+            <a class="secondary" href="{{ route('offer', $key) }}" data-kit>{{ $item['title'] }} <i data-lucide="arrow-right"></i></a>
         @endforeach
     </dialog>
 @endsection

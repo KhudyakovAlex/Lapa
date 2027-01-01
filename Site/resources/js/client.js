@@ -12,8 +12,7 @@ const find = selector => document.querySelector(selector);
 const money = value => new Intl.NumberFormat('ru-RU', { useGrouping: 'always' }).format(value) + ' ₽';
 const difference = value => (value > 0 ? '+' : '') + money(value);
 const offer = find('#offer');
-const summary = () => offer ? find('h1').textContent + ' · ' + find('.sum').textContent
-    : find('[data-choose]').dataset.summary || '';
+const summary = () => find('h1').textContent + ' · ' + find('.sum').textContent;
 
 document.querySelectorAll('[data-open]').forEach(button => {
     button.onclick = () => document.getElementById(button.dataset.open).showModal();
@@ -59,14 +58,17 @@ document.querySelectorAll('[data-request]').forEach(button => {
     button.onclick = () => {
         const type = button.dataset.request;
         find('#request-title').textContent = {
-            visit: 'Установка под ключ', order: 'Оформление заказа',
+            visit: 'Заявка на первый выезд', order: 'Оформление заказа',
             quick: 'Заказ в один клик', call: 'Обратный звонок',
         }[type];
-        request.querySelector('[data-summary]').textContent = summary() + (type === 'order' ? ' + доставка 500 ₽' : '');
-        find('[data-details]').hidden = type !== 'order' && type !== 'visit';
-        find('[data-address]').textContent = type === 'visit' ? 'Адрес установки' : 'Адрес доставки';
+        const visit = type === 'visit';
+        find('[data-visit]').hidden = !visit;
+        find('[data-summary]').hidden = visit;
+        if (!visit) find('[data-summary]').textContent = summary() + (type === 'order' ? ' + доставка 500 ₽' : '');
+        find('[data-details]').hidden = type !== 'order' && !visit;
+        find('[data-address]').textContent = visit ? 'Адрес первого выезда' : 'Адрес доставки';
         find('[data-address] + input').required = type === 'order';
-        find('[data-time]').hidden = type !== 'visit';
+        find('[data-time]').hidden = !visit;
         find('[data-reviewed]').hidden = true;
         form.hidden = false;
         request.showModal();
@@ -201,13 +203,21 @@ function lastChoice() {
 if (offer) {
     bindOffer(lastChoice());
 } else {
+    const choose = find('#choose');
+    const kits = [...choose.querySelectorAll('[data-kit]')];
+    function setMode() {
+        const custom = choose.querySelector('input:checked').value === 'customize';
+        for (const link of kits) link.hash = custom ? 'customize' : '';
+    }
+    choose.onchange = setMode;
     window.addEventListener('pageshow', () => {
+        setMode();
         const saved = lastChoice();
-        const link = [...document.querySelectorAll('a.price')].find(item => item.pathname === '/komplekt/' + saved?.home);
-        if (!link) return;
-        const choose = find('[data-choose]');
-        choose.href = link.href + '#resume';
-        choose.dataset.summary = saved.summary;
-        choose.textContent = saved.summary;
+        const kit = kits.find(item => item.pathname === '/komplekt/' + saved?.home);
+        const resume = find('[data-resume]');
+        resume.hidden = !kit;
+        if (!kit) return;
+        resume.href = kit.pathname + '#resume';
+        resume.querySelector('strong').textContent = saved.summary;
     });
 }

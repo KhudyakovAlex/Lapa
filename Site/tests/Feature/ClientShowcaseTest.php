@@ -9,8 +9,16 @@ class ClientShowcaseTest extends TestCase
     public function test_guest_can_go_straight_to_a_price_or_a_turnkey_request(): void
     {
         $this->withoutVite()->get('/')->assertOk()
-            ->assertSeeInOrder(['Что даёт Лапа?', 'Сколько стоит?', 'Как получить у себя?'])
-            ->assertSee('Установить приложение')->assertSee('Свой вариант')
+            ->assertSeeInOrder([
+                'Что даёт Лапа?', 'Примеры комплектов', 'Комплект для однушки', 'Комплект для двушки',
+                'Комплект для трёшки', 'Комплект для дома', 'Как получить у себя?',
+                'Сделайте всё за меня', 'Приезжайте, подберите оборудование, согласуйте со мной стоимость.',
+                'Затем привезите, установите и настройте.', 'Оставить заявку',
+                'Подберу комплект и установлю сам', 'Настройте, проверьте и пришлите мне комплект с инструкцией.',
+                'Подобрать комплект', 'Готовый комплект', 'Свой вариант',
+            ])
+            ->assertDontSee('Сколько стоит?')->assertSee('Удобное время первого выезда')
+            ->assertSee('Установить приложение')->assertSee('Для заявки достаточно телефона.')
             ->assertSee('Оставить заявку')->assertSee('tel:+712345678')
             ->assertSee('method="dialog"', false);
         $this->assertFileDoesNotExist(public_path('index.html'));
@@ -21,7 +29,7 @@ class ClientShowcaseTest extends TestCase
         $home = $this->withoutVite()->get('/');
         foreach (['1' => '12 000 ₽', '2' => '15 000 ₽', '3' => '20 000 ₽', 'house' => '25 000 ₽'] as $key => $price) {
             $url = route('offer', $key);
-            $home->assertSee($url)->assertSee($price)->assertSee($url.'#customize');
+            $home->assertSee($url)->assertSee($price)->assertSee('href="'.$url.'" data-kit', false);
             $this->get($url)->assertOk()->assertSee($price)->assertSee('Изменить под себя');
         }
         $this->get('/komplekt/unknown')->assertNotFound();
