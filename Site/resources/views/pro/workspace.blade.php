@@ -22,6 +22,7 @@
             @endfor
         </select>
         <a class="client-link mobile-link" href="{{ route('pro.app') }}" target="_self">Для телефона</a>
+        @include('pro._client-maintenance')
         <a class="client-link" href="{{ url('/') }}" target="_self">На сайт</a>
         <form method="post" action="{{ route('pro.logout') }}">
             @csrf

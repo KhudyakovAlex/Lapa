@@ -1,2 +1,10 @@
+User-agent: Googlebot
+User-agent: YandexBot
+User-agent: bingbot
+Disallow: /
+Allow: /$
+Allow: /?
+Allow: /komplekt/
+
 User-agent: *
-Disallow: /pro
+Disallow: /

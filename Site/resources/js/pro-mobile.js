@@ -8,6 +8,7 @@ import { bindInstances } from './instances';
 import { bindPurchaseUnits } from './purchase-units';
 import { bindReceiptCamera } from './receipt-camera';
 import { bindMobilePanel } from './mobile-panel';
+import { bindClientMaintenance } from './client-maintenance';
 import { mobilePage, instancePath, lastScreen } from './mobile-route';
 
 const icons = { ArrowLeft, RefreshCw, Package, ScanLine, ShoppingBag,
@@ -31,6 +32,8 @@ function message(text) {
     feedback.hidden = false;
     timer = setTimeout(() => feedback.hidden = true, 5000);
 }
+
+bindClientMaintenance(message);
 
 function bindFilters(path, saved) {
     const filters = main.querySelector('.filters');

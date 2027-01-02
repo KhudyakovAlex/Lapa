@@ -2,10 +2,27 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class ClientShowcaseTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Storage::fake('local');
+    }
+
+    public function test_public_links_are_open_to_guests_but_excluded_from_search(): void
+    {
+        $this->withoutVite();
+        foreach (['/', '/?from=demo', '/komplekt/1', '/komplekt/2?from=demo', '/komplekt/3', '/komplekt/house'] as $url) {
+            $this->get($url)->assertOk()
+                ->assertHeader('X-Robots-Tag', 'noindex, nofollow')
+                ->assertSee('<meta name="robots" content="noindex, nofollow">', false);
+        }
+    }
+
     public function test_guest_can_preview_both_installation_paths_on_every_showcase_page(): void
     {
         $this->withoutVite();

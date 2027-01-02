@@ -21,6 +21,7 @@ import { checkAccount } from './market-api';
 import { trackPurchases } from './market-tracking';
 import { renderServiceIcons } from './service-icons';
 import { bindMapPlacement } from './map-placement';
+import { bindClientMaintenance } from './client-maintenance';
 
 const shell = document.querySelector('#workspace');
 const nav = shell.querySelector('nav');
@@ -812,6 +813,7 @@ async function restore(state, fallback = defaultLayout) {
 
 const layoutsUrl = shell.dataset.layoutsUrl;
 const csrfToken = shell.querySelector('input[name="_token"]').value;
+bindClientMaintenance(notify);
 const tracker = trackPurchases(shell, links.marketplaces, checkAccount, notify);
 const personalLayouts = new Map();
 const browserLayouts = new Map(read('.presets') || []);

@@ -1,13 +1,16 @@
 <?php
 
 use App\Http\Controllers\AddressMapController;
+use App\Http\Middleware\CheckClientMaintenance;
 use App\Http\Middleware\ThrottleAddressMap;
 use Illuminate\Support\Facades\Route;
 
-Route::view('/', 'client.home')->name('home');
-Route::get('/komplekt/{home}', function (string $home) {
-    return view('client.offer', ['home' => $home, 'offer' => config("showcase.homes.$home")]);
-})->whereIn('home', array_keys(config('showcase.homes')))->name('offer');
+Route::middleware(CheckClientMaintenance::class)->group(function () {
+    Route::view('/', 'client.home')->name('home');
+    Route::get('/komplekt/{home}', function (string $home) {
+        return view('client.offer', ['home' => $home, 'offer' => config("showcase.homes.$home")]);
+    })->whereIn('home', array_keys(config('showcase.homes')))->name('offer');
+});
 
 if (app()->environment('local', 'testing')) {
     Route::view('/dev/address-map', 'address-map.demo')->withoutMiddleware('web')->name('address-map.demo');

@@ -4,6 +4,7 @@ use App\Http\Controllers\AddressMapController;
 use App\Http\Controllers\Pro\AuthController;
 use App\Http\Controllers\Pro\CatalogCategoryController;
 use App\Http\Controllers\Pro\CatalogController;
+use App\Http\Controllers\Pro\ClientMaintenanceController;
 use App\Http\Controllers\Pro\DashboardController;
 use App\Http\Controllers\Pro\DeviceInstanceController;
 use App\Http\Controllers\Pro\DeviceModelController;
@@ -37,6 +38,7 @@ Route::post('login', [AuthController::class, 'login'])->middleware('throttle:10,
 
 Route::middleware('pro.auth')->group(function () {
     Route::post('logout', [AuthController::class, 'logout'])->name('logout');
+    Route::put('client-maintenance', ClientMaintenanceController::class)->name('client-maintenance');
     Route::get('/', DashboardController::class)->name('dashboard');
     Route::get('app', DashboardController::class)->name('app');
     if (app()->environment('local', 'testing') || config('address-map.enabled')) {

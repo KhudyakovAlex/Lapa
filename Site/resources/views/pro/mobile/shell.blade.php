@@ -1,6 +1,7 @@
 <header class="bar">
     <button type="button" class="back" aria-label="Назад" hidden><i data-lucide="arrow-left"></i></button>
     <strong id="screen-title">Lapa Pro</strong>
+    @include('pro._client-maintenance')
     <button type="button" class="reload" aria-label="Обновить"><i data-lucide="refresh-cw"></i></button>
     <a href="#profile" class="profile" data-user="{{ $actor->id }}" aria-label="Профиль {{ $actor->login }}">{{ mb_strtoupper(mb_substr($actor->login, 0, 1)) }}</a>
 </header>
