@@ -191,7 +191,8 @@ class DeviceModelController extends Controller
     {
         $data = $this->validateModel($request);
         if ((int) $data['category_id'] !== (int) $model->category_id) {
-            if (HubModelSlot::where('device_model_id', $model->id)->exists()) {
+            if (HubModelSlot::where('device_model_id', $model->id)
+                ->orWhereHas('alternatives', fn ($query) => $query->whereKey($model->id))->exists()) {
                 throw ValidationException::withMessages(['category_id' => 'Нельзя менять тип комплектующего в конфигурации хаба.']);
             }
             $target = CatalogCategory::findOrFail($data['category_id']);

@@ -59,13 +59,13 @@ class Hub extends Model
             return;
         }
         $model = $this->hubModel()->lockForUpdate()->first();
-        $slots = $model?->slots()->get();
+        $slots = $model?->slots()->with('alternatives')->get();
         if (! $slots || $slots->isEmpty()) {
             throw ValidationException::withMessages(['status' => 'Сначала выберите модель хаба с заданным составом.']);
         }
         $parts = $this->parts()->lockForUpdate()->get()->keyBy('pivot.hub_model_slot_id');
         foreach ($slots as $slot) {
-            if ($parts->get($slot->id)?->device_model_id !== $slot->device_model_id) {
+            if (! in_array($parts->get($slot->id)?->device_model_id, $slot->allowedIds(), true)) {
                 throw ValidationException::withMessages(['status' => 'Установите все комплектующие по позициям модели хаба.']);
             }
         }

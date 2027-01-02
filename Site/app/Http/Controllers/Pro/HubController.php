@@ -39,12 +39,12 @@ class HubController extends Controller
             : null;
 
         if ($user->hasPanel('instances') && $user->hasPermission('instances', 'read')) {
-            $hub->load(['parts.model.category', 'hubModel.slots.partModel.category']);
+            $hub->load(['parts.model.category', 'hubModel.slots.partModel.category', 'hubModel.slots.alternatives']);
             if ($hub->hubModel && $hub->status !== 'retired' && $user->hasPermission('hubs', 'update')) {
                 $available = DeviceInstance::where('status', 'stored')
                     ->where('warehouse_id', $hub->warehouse_id)
-                    ->whereIn('device_model_id', $hub->hubModel->slots->pluck('device_model_id'))
-                    ->doesntHave('hubs')->doesntHave('blockingIssues')->orderBy('id')->get()->groupBy('device_model_id');
+                    ->whereIn('device_model_id', $hub->hubModel->slots->flatMap(fn ($slot) => $slot->allowedIds())->unique())
+                    ->doesntHave('hubs')->doesntHave('blockingIssues')->with('model')->orderBy('id')->get();
             }
         }
 
@@ -135,7 +135,7 @@ class HubController extends Controller
                 throw ValidationException::withMessages(['hub_model_slot_id' => 'Выберите свободную позицию этой модели хаба.']);
             }
             $part = DeviceInstance::lockForUpdate()->findOrFail($data['device_instance_id']);
-            if ($part->device_model_id !== $slot->device_model_id || $part->status !== 'stored' || $part->hubs()->exists()) {
+            if (! in_array($part->device_model_id, $slot->allowedIds(), true) || $part->status !== 'stored' || $part->hubs()->exists()) {
                 throw ValidationException::withMessages(['device_instance_id' => 'Выберите свободный складской экземпляр указанной модели.']);
             }
             if (! $hub->warehouse_id || $part->warehouse_id !== $hub->warehouse_id) {

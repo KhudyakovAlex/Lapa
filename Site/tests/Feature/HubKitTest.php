@@ -219,6 +219,42 @@ class HubKitTest extends TestCase
         $this->assertDatabaseHas('device_instances', ['id' => $unit->id, 'status' => 'stored']);
     }
 
+    public function test_one_of_several_allowed_parts_fills_one_position_and_remains_protected(): void
+    {
+        $this->seed(HubPartSeeder::class);
+        $cases = CatalogCategory::where('hub_part_key', 'case')->sole();
+        $white = $cases->models()->create(['title' => 'Белый']);
+        $black = $cases->models()->create(['title' => 'Чёрный']);
+        $third = $cases->models()->create(['title' => 'Другой']);
+        $board = CatalogCategory::where('hub_part_key', 'board')->sole()->models()->create(['title' => 'Плата']);
+        $fields = ['title' => 'Прототип', 'parts' => [$cases->id => [$white->id]]];
+        $options = fn ($ids) => ['alternatives' => [$cases->id => [$ids]]] + $fields;
+        $this->post('/pro/hub-models', $options([$board->id]))->assertSessionHasErrors('parts');
+        $this->post('/pro/hub-models', $options([$black->id, $white->id, $black->id]))->assertSessionHasNoErrors();
+        $model = HubModel::sole();
+        $slot = $model->slots()->sole();
+        $this->assertSame([$white->id, $black->id], $slot->allowedIds());
+        $this->get('/pro/hub-models/'.$model->id)->assertOk()->assertSee('Допустимые замены (1)');
+        $this->assertFalse($black->deleteFromCatalog());
+        $this->put(route('pro.catalog.models.update', $black), [
+            'title' => 'Чёрный', 'protocol' => 'none', 'category_id' => $board->category_id,
+        ])->assertSessionHasErrors('category_id');
+        $stock = ['status' => 'stored', 'warehouse_id' => $this->warehouse->id];
+        $part = $black->instances()->create($stock);
+        $wrong = $third->instances()->create($stock);
+        $hub = Hub::create(['title' => 'Первый', 'hub_model_id' => $model->id, 'warehouse_id' => $this->warehouse->id]);
+        $path = route('pro.hubs.show', $hub);
+        $this->get($path)->assertOk()->assertSee(DeviceInstance::number($part->id))->assertDontSee(DeviceInstance::number($wrong->id));
+        $input = ['hub_model_slot_id' => $slot->id];
+        $this->post($path.'/parts', $input + ['device_instance_id' => $wrong->id])->assertSessionHasErrors('device_instance_id');
+        $this->post($path.'/parts', $input + ['device_instance_id' => $part->id])->assertSessionHasNoErrors();
+        $this->get($path)->assertOk()->assertSee('Установлено 1 из 1')->assertSee('Чёрный');
+        $this->put('/pro/hub-models/'.$model->id, $fields)->assertSessionHasErrors('parts');
+        $this->put($path, ['title' => $hub->title, 'status' => 'ready',
+            'firmware_version_id' => HubFirmwareVersion::create(['title' => '0.1'])->id])->assertSessionHasNoErrors();
+        $this->assertSame('ready', $hub->refresh()->status);
+    }
+
     public function test_readiness_requires_a_complete_configuration_firmware_and_manual_confirmation(): void
     {
         $this->seed(HubPartSeeder::class);

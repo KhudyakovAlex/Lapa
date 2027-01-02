@@ -22,12 +22,37 @@ export function bindHub(pane, id) {
         }
     }
     if (id === 'hub-model') {
+        function bindSlot(slot, index) {
+            const select = slot.querySelector('select');
+            const details = slot.querySelector('details');
+            if (!details) return;
+            const options = [...details.querySelectorAll('input')];
+            for (const option of options) {
+                option.name = option.name.replace(/\[\d+\]\[\]$/, `[${index}][]`);
+            }
+            function update() {
+                details.hidden = !select.value;
+                let count = 0;
+                for (const option of options) {
+                    option.parentElement.hidden = select.value === option.value;
+                    if (!select.value || option.parentElement.hidden) option.checked = false;
+                    if (option.checked) count++;
+                }
+                details.querySelector('summary').textContent = `Допустимые замены (${count})`;
+            }
+            slot.onchange = update;
+            update();
+        }
         for (const add of pane.querySelectorAll('[data-add-slot]')) {
+            const group = add.closest('.hub-slot-group');
+            group.querySelectorAll('[data-slot]').forEach(bindSlot);
             add.onclick = () => {
-                const group = add.closest('.hub-slot-group');
-                const select = group.querySelector('select').cloneNode(true);
+                const slot = group.querySelector('[data-slot]').cloneNode(true);
+                const select = slot.querySelector('select');
                 select.value = '';
-                group.append(select);
+                slot.querySelector('details')?.removeAttribute('open');
+                bindSlot(slot, group.querySelectorAll('[data-slot]').length);
+                group.append(slot);
                 select.focus();
             };
         }

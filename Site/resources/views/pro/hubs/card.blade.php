@@ -78,19 +78,27 @@
         @foreach ($slots as $slot)
             <div class="field hub-slot">
                 <strong>{{ $loop->iteration }}. {{ $slot->partModel->category->title }}</strong>
-                <p>{{ $slot->partModel->displayTitle() }}</p>
-                @if ($part = $installed->get($slot->id))
+                @php($part = $installed->get($slot->id))
+                <p>
+                    {{ ($part?->model ?? $slot->partModel)->displayTitle() }}
+                    @unless ($part)
+                        @foreach ($slot->alternatives as $alternative)
+                            · или {{ $alternative->displayTitle() }}
+                        @endforeach
+                    @endunless
+                </p>
+                @if ($part)
                     @include('pro.hubs._installed')
                 @elseif (! $canEdit || $hub->status === 'retired')
                     <span class="hint">Не установлено</span>
-                @elseif ($choices = $available->get($slot->device_model_id))
+                @elseif (($choices = $available->whereIn('device_model_id', $slot->allowedIds()))->isNotEmpty())
                     <form method="post" action="{{ route('pro.hubs.parts.store', $hub) }}">
                         @csrf
                         <input type="hidden" name="hub_model_slot_id" value="{{ $slot->id }}">
                         <select name="device_instance_id" required aria-label="Экземпляр для позиции {{ $loop->iteration }}">
                             <option value="">Выберите со склада</option>
                             @foreach ($choices as $choice)
-                                <option value="{{ $choice->id }}">{{ $choice::number($choice->id) }}{{ $choice->serial ? ' · '.$choice->serial : '' }}</option>
+                                <option value="{{ $choice->id }}">{{ $choice::number($choice->id) }}{{ $choice->serial ? ' · '.$choice->serial : '' }}{{ $slot->alternatives->isNotEmpty() ? ' · '.$choice->model->title : '' }}</option>
                             @endforeach
                         </select>
                         <button class="btn">Установить</button>

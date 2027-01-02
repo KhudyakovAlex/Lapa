@@ -350,6 +350,10 @@ details[open] > .offer-summary::before { transform:rotate(90deg); }
 .unit-photo { width:92px; height:92px; object-fit:contain; }
 .hub-slot-group,.hub-slot,.stock-issue { padding:10px 0; border-top:1px solid var(--line); }
 .hub-slot-group select { display:block; margin-top:5px; max-width:100%; }
+.hub-slot-group details { margin-top:6px; font-size:14px; }
+.hub-slot-group summary { cursor:pointer; }
+.hub-slot-group details label:not([hidden]) { display:flex; gap:8px; align-items:center; padding:5px 0; font-weight:normal; }
+.hub-slot-group details input[type=checkbox] { width:auto; margin:0; }
 .hub-slot p { margin:4px 0 8px; overflow-wrap:anywhere; }
 .hub-slot form:not(.inline-form) { display:flex; flex-wrap:wrap; gap:6px; }
 .hub-slot select { flex:1 1 165px; min-width:0; }
